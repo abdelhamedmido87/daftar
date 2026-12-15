@@ -1164,6 +1164,8 @@
       '<div class="field"><textarea id="code-in" rows="6" placeholder="DAFTAR1:..."></textarea></div>' +
       '<div id="code-msg" class="form-error" hidden></div>' +
       '<div class="sheet-actions"><button class="btn primary wide" data-act="parse-code">استورد</button>' +
+      '<button class="btn ghost wide" data-act="receive-file">استيراد ملف</button>' +
+      '<p class="muted small">الملف يكون نسخة من البرنامج (JSON) أو ملف فيه كود DAFTAR1.</p>' +
       '<button class="btn ghost wide" data-act="close">إلغاء</button></div>';
     openModal(html, 'tall');
   }
@@ -1316,6 +1318,37 @@
       driveToken = null; driveExp = 0;
       persist(); closeModal(); render();
       toast('اتفصل الحساب', 'ok'); return;
+    }
+    if (act === 'receive-file') {
+      var rfi = document.createElement('input');
+      rfi.type = 'file';
+      rfi.accept = '.json,application/json,text/plain';
+      rfi.addEventListener('change', function () {
+        var f = rfi.files && rfi.files[0];
+        if (!f) return;
+        var rd = new FileReader();
+        rd.onload = function () {
+          var txt = String(rd.result || '');
+          function fail(msg) {
+            var box = byId('code-msg');
+            if (box) { box.hidden = false; box.textContent = msg; } else { toast(msg, 'err'); }
+          }
+          if (/DAFTAR[01]:/.test(txt)) {
+            E.decodeCode(txt).then(function (res) {
+              if (!res.ok) { fail(res.error); return; }
+              showImportPreview(res);
+            });
+            return;
+          }
+          var imp = E.importJSON(txt);
+          if (!imp.ok) { fail(imp.error); return; }
+          var st = imp.store;
+          showImportPreview({ ok: true, store: st, meta: { customers: st.customers.length, sales: st.sales.length, payments: st.payments.length, at: null, shopName: (st.settings && st.settings.shopName) || '' } });
+        };
+        rd.readAsText(f);
+      });
+      rfi.click();
+      return;
     }
     if (act === 'share-code') { shareCode(); return; }
     if (act === 'receive-code') { openReceive(); return; }
