@@ -24,7 +24,7 @@
   function byId(id) { return document.getElementById(id); }
   function customerOf(id) { return store.customers.filter(function (c) { return c.id === id; })[0] || null; }
   function saleOf(id) { return store.sales.filter(function (s) { return s.id === id; })[0] || null; }
-  function persist() { E.save(store); }
+  function persist() { E.save(store); scheduleDriveBackup(); }
 
   var toastTimer = null;
   function toast(msg, kind) {
@@ -482,6 +482,17 @@
       '<button class="btn ghost" data-act="import" style="flex:1">استرجاع من ملف</button></div>' +
       '</section>';
 
+    html += '<section class="block"><h2 class="h2">النسخة السحابية (جوجل درايف)</h2>' +
+      '<p class="muted small">لو ربطت حساب جوجل، البرنامج بيحفظ نسخة من بياناتك في مساحة خاصة بيه جوه درايف بتاعك — مش بيشوف باقي ملفاتك. النسخة بتتحدث لوحدها بعد أي تعديل بدقيقة تقريباً.</p>' +
+      '<p class="small" id="drive-status"><strong>' + driveStatusLine() + '</strong></p>' +
+      (driveConnected()
+        ? '<button class="btn primary wide" data-act="drive-backup">نسخة دلوقتي</button>' +
+          '<button class="btn ghost wide" data-act="drive-restore" style="margin-top:8px">استرجاع من جوجل</button>' +
+          '<button class="btn ghost wide" data-act="drive-off" style="margin-top:8px">فصل الحساب</button>'
+        : '<button class="btn primary wide" data-act="drive-connect">ربط بحساب جوجل</button>') +
+      '<p class="muted small" style="margin-top:8px">البرنامج شغال عادي من غير ربط. <a href="privacy.html">سياسة الخصوصية</a></p>' +
+      '</section>';
+
     html += '<section class="block"><h2 class="h2">البيانات</h2>' +
       '<p class="muted small">' + E.toAr(t.customers) + ' ' + E.plural(t.customers, 'عميل', 'عميل', 'عملاء', 'عميل') + ' · ' +
       E.toAr(t.sales) + ' ' + E.plural(t.sales, 'حساب', 'حسابين', 'حسابات', 'حساب') + ' · ' +
@@ -506,8 +517,9 @@
       '</section>' +
       '<section class="block">' +
       '<p class="small">البرنامج بيمسك لك حسابات البيع بالقسط: كل عميل، المبلغ اللي عليه، الأقساط ومواعيدها، والدفعات اللي دفعها.</p>' +
-      '<p class="small">بيشتغل على الموبايل والكمبيوتر، ومن غير إنترنت خالص. كل البيانات متخزنة على جهازك انت بس، ومفيش أي حاجة بتطلع على أي سيرفر أو شركة.</p>' +
-      '<p class="small">النسخة الاحتياطية ملف انت اللي بتنزله وبتحتفظ بيه. لو غيّرت الجهاز أو المتصفح، استرجع منه.</p>' +
+      '<p class="small">بيشتغل على الموبايل والكمبيوتر، ومن غير إنترنت خالص. كل البيانات متخزنة على جهازك انت بس، ومفيش أي سيرفر بيخزنها. لو فعّلت النسخة السحابية بنفسك، النسخة بتروح على Google Drive بتاعك انت.</p>' +
+      '<p class="small">النسخة الاحتياطية ملف انت اللي بتنزله وبتحتفظ بيه، وفيه كمان نسخة اختيارية على حساب جوجل بتاعك لو ربطته من الإعدادات.</p>' +
+      '<p class="small"><a href="privacy.html">سياسة الخصوصية</a></p>' +
       '</section>' +
       '<section class="block" style="text-align:center">' +
       '<p class="small" style="margin:0"><strong>' + esc(APP_NAME) + '</strong> — صُنع لمساعدتك في حساب الأقساط، ومجاني بالكامل.</p>' +
@@ -876,6 +888,165 @@
     return Promise.resolve(legacy());
   }
 
+  /* ---------- النسخة السحابية (Google Drive) ---------- */
+  var DRIVE_CLIENT_ID = '513419758388-5dd4rqah2anuvvhkl6m22h27hsbke7vn.apps.googleusercontent.com';
+  var DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+  var DRIVE_NAME = 'daftar-backup.json';
+  var driveToken = null;
+  var driveExp = 0;
+  var driveTimer = null;
+
+  function driveConnected() { return !!store.settings.driveOn; }
+
+  function loadGis() {
+    return new Promise(function (res, rej) {
+      if (window.google && google.accounts && google.accounts.oauth2) return res();
+      var sc = document.createElement('script');
+      sc.src = 'https://accounts.google.com/gsi/client';
+      sc.async = true;
+      sc.defer = true;
+      sc.onload = function () { res(); };
+      sc.onerror = function () { rej(new Error('net')); };
+      document.head.appendChild(sc);
+    });
+  }
+
+  function driveAuth(interactive) {
+    return new Promise(function (resolve, reject) {
+      if (driveToken && Date.now() < driveExp - 60000) return resolve(driveToken);
+      loadGis().then(function () {
+        var done = false;
+        var client = google.accounts.oauth2.initTokenClient({
+          client_id: DRIVE_CLIENT_ID,
+          scope: DRIVE_SCOPE,
+          callback: function (resp) {
+            if (done) return;
+            done = true;
+            if (resp && resp.access_token) {
+              driveToken = resp.access_token;
+              driveExp = Date.now() + (Number(resp.expires_in || 3600) * 1000);
+              resolve(driveToken);
+            } else reject(new Error('auth'));
+          },
+          error_callback: function () { if (!done) { done = true; reject(new Error('auth')); } }
+        });
+        try { client.requestAccessToken({ prompt: interactive ? 'consent' : '' }); }
+        catch (e) { if (!done) { done = true; reject(new Error('auth')); } }
+      }).catch(reject);
+    });
+  }
+
+  function driveFetch(token, path, opts) {
+    var o = opts || {};
+    o.headers = Object.assign({ Authorization: 'Bearer ' + token }, o.headers || {});
+    return fetch('https://www.googleapis.com' + path, o).then(function (r) {
+      if (!r.ok) return r.text().then(function (t) { throw new Error('drive ' + r.status + ' ' + t.slice(0, 120)); });
+      return r;
+    });
+  }
+
+  function driveFind(token) {
+    var q = encodeURIComponent("name='" + DRIVE_NAME + "' and trashed=false");
+    return driveFetch(token, '/drive/v3/files?spaces=appDataFolder&fields=files(id,name,modifiedTime)&q=' + q)
+      .then(function (r) { return r.json(); })
+      .then(function (j) { return (j.files && j.files[0]) || null; });
+  }
+
+  function driveUpload(token) {
+    var body = E.exportJSON(store);
+    return driveFind(token).then(function (file) {
+      if (file) {
+        return driveFetch(token, '/upload/drive/v3/files/' + file.id + '?uploadType=media&fields=id,modifiedTime', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: body
+        });
+      }
+      var boundary = 'daftar' + Date.now();
+      var meta = JSON.stringify({ name: DRIVE_NAME, parents: ['appDataFolder'] });
+      var payload = '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + meta +
+        '\r\n--' + boundary + '\r\nContent-Type: application/json\r\n\r\n' + body + '\r\n--' + boundary + '--';
+      return driveFetch(token, '/upload/drive/v3/files?uploadType=multipart&fields=id,modifiedTime', {
+        method: 'POST',
+        headers: { 'Content-Type': 'multipart/related; boundary=' + boundary },
+        body: payload
+      });
+    }).then(function () {
+      store.settings.driveLast = new Date().toISOString();
+      store.settings.lastBackup = E.todayISO();
+      E.save(store);
+      return true;
+    });
+  }
+
+  function driveDownload(token) {
+    return driveFind(token).then(function (file) {
+      if (!file) return null;
+      return driveFetch(token, '/drive/v3/files/' + file.id + '?alt=media').then(function (r) {
+        return r.text().then(function (txt) { return { text: txt, modified: file.modifiedTime || '' }; });
+      });
+    });
+  }
+
+  function scheduleDriveBackup() {
+    if (!driveConnected() || !DRIVE_CLIENT_ID) return;
+    if (driveTimer) clearTimeout(driveTimer);
+    driveTimer = setTimeout(function () {
+      driveTimer = null;
+      driveAuth(false).then(driveUpload).catch(function () { });
+    }, 60000);
+  }
+
+  function driveStatusLine() {
+    if (!driveConnected()) return 'مش مربوط بحساب جوجل.';
+    if (!store.settings.driveLast) return 'مربوط، ولسه مفيش نسخة اتحفظت.';
+    var d = new Date(store.settings.driveLast);
+    var hh = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+    return 'آخر نسخة: ' + E.fmtDate(E.todayISO(d)) + ' — ' + E.toAr(hh);
+  }
+
+  function connectDrive() {
+    driveAuth(true).then(function () {
+      store.settings.driveOn = true;
+      persist(); render();
+      toast('اتربط بحساب جوجل', 'ok');
+      return driveUpload(driveToken);
+    }).then(function () { render(); })
+      .catch(function () { toast('مش قادر أربط حساب جوجل', 'err'); });
+  }
+
+  function backupNowDrive() {
+    driveAuth(true).then(function (tk) {
+      return driveUpload(tk);
+    }).then(function () {
+      render();
+      toast('اتحفظت نسخة على درايف', 'ok');
+    }).catch(function () { toast('النسخة ماحصلتش — جرّب تاني', 'err'); });
+  }
+
+  function restoreDrive() {
+    driveAuth(true).then(function (tk) {
+      return driveDownload(tk);
+    }).then(function (res) {
+      if (!res) { toast('مفيش نسخة على درايف', 'err'); return; }
+      var imp = E.importJSON(res.text);
+      if (!imp.ok) { toast(imp.error || 'النسخة مش مقروءة', 'err'); return; }
+      ui.pendingImport = { store: imp.store };
+      var st = imp.store;
+      var when = res.modified ? E.fmtDate(String(res.modified).slice(0, 10)) : '';
+      openModal('<div class="sheet-head"><h2>النسخة اللي على درايف</h2><button class="x big" data-act="close">✕</button></div>' +
+        '<div class="preview" style="margin-bottom:12px">' +
+        (when ? '<div class="pv-line"><span>تاريخ النسخة</span><strong>' + when + '</strong></div>' : '') +
+        '<div class="pv-line"><span>عملاء</span><strong>' + E.toAr(st.customers.length) + '</strong></div>' +
+        '<div class="pv-line"><span>حسابات</span><strong>' + E.toAr(st.sales.length) + '</strong></div>' +
+        '<div class="pv-line"><span>دفعات</span><strong>' + E.toAr(st.payments.length) + '</strong></div>' +
+        '</div>' +
+        '<p class="muted small">الاسترجاع بيستبدل بيانات الجهاز ده بالنسخة اللي على درايف.</p>' +
+        '<div class="sheet-actions"><button class="btn primary wide" data-act="apply-replace">استرجاع النسخة</button>' +
+        '<button class="btn ghost wide" data-act="close">إلغاء</button></div>', 'tall');
+    }).catch(function () { toast('مش قادر أجيب النسخة', 'err'); });
+  }
+
   /* ---------- نقل البيانات بالكود ---------- */
   function shareCode() {
     E.encodeCode(store).then(function (code) {
@@ -999,6 +1170,16 @@
         }, 1600);
       });
       return;
+    }
+    if (act === 'drive-connect') { connectDrive(); return; }
+    if (act === 'drive-backup') { backupNowDrive(); return; }
+    if (act === 'drive-restore') { restoreDrive(); return; }
+    if (act === 'drive-off') {
+      store.settings.driveOn = false;
+      store.settings.driveLast = '';
+      driveToken = null; driveExp = 0;
+      persist(); render();
+      toast('اتفصل الحساب', 'ok'); return;
     }
     if (act === 'share-code') { shareCode(); return; }
     if (act === 'receive-code') { openReceive(); return; }
