@@ -359,7 +359,7 @@
       currency: DEFAULT_CURRENCY,
       settings: {
         shopName: '', shopPhone: '', instapay: '',
-        vodafone: '', lastBackup: null, demo: false
+        vodafone: '', lastBackup: null, demo: false, driveOn: false, driveLast: ''
       },
       customers: [],
       sales: [],
@@ -379,6 +379,8 @@
       out.settings.vodafone = typeof s.settings.vodafone === 'string' ? s.settings.vodafone : '';
       out.settings.lastBackup = typeof s.settings.lastBackup === 'string' ? s.settings.lastBackup : null;
       out.settings.demo = !!s.settings.demo;
+      out.settings.driveOn = !!s.settings.driveOn;
+      out.settings.driveLast = typeof s.settings.driveLast === 'string' ? s.settings.driveLast : '';
     }
     out.customers = (Array.isArray(s.customers) ? s.customers : []).filter(function (c) { return c && c.id; }).map(function (c) {
       return {
