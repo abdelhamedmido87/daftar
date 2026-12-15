@@ -359,7 +359,7 @@
       currency: DEFAULT_CURRENCY,
       settings: {
         shopName: '', shopPhone: '', instapay: '',
-        vodafone: '', lastBackup: null, demo: false, driveOn: false, driveLast: ''
+        vodafone: '', lastBackup: null, demo: false, driveOn: false, driveState: 'off', driveLast: '', driveSeen: '', driveCloud: null, driveCloudAt: ''
       },
       customers: [],
       sales: [],
@@ -381,6 +381,10 @@
       out.settings.demo = !!s.settings.demo;
       out.settings.driveOn = !!s.settings.driveOn;
       out.settings.driveLast = typeof s.settings.driveLast === 'string' ? s.settings.driveLast : '';
+      out.settings.driveState = (s.settings.driveState === 'active' || s.settings.driveState === 'decide') ? s.settings.driveState : 'off';
+      out.settings.driveSeen = typeof s.settings.driveSeen === 'string' ? s.settings.driveSeen : '';
+      out.settings.driveCloud = (s.settings.driveCloud && typeof s.settings.driveCloud === 'object') ? { customers: Number(s.settings.driveCloud.customers) || 0, sales: Number(s.settings.driveCloud.sales) || 0, payments: Number(s.settings.driveCloud.payments) || 0 } : null;
+      out.settings.driveCloudAt = typeof s.settings.driveCloudAt === 'string' ? s.settings.driveCloudAt : '';
     }
     out.customers = (Array.isArray(s.customers) ? s.customers : []).filter(function (c) { return c && c.id; }).map(function (c) {
       return {
