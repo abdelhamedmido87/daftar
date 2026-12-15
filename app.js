@@ -236,6 +236,17 @@
       '<div class="' + (t.overdue > 0 ? 'danger' : '') + '"><span>متأخر</span><strong>' + money(t.overdue) + '</strong></div>' +
       '</div>';
 
+    var payRows = [];
+    if (store.settings.instapay) payRows.push(['إنستا باي', store.settings.instapay]);
+    if (store.settings.vodafone) payRows.push(['فودافون كاش', store.settings.vodafone]);
+    if (payRows.length) {
+      html += '<div class="pay-line"><span class="pay-line-t">طرق الدفع</span>' +
+        '<div class="payment-chips">' +
+        payRows.map(function (c) {
+          return '<button class="chip" data-act="copy-val" data-val="' + esc(c[1]) + '">' + esc(c[0]) + ': ' + esc(c[1]) + ' ⧉</button>';
+        }).join('') + '</div></div>';
+    }
+
     var firstOpen = v.sales.filter(function (s) { return s.remaining > 0; })[0];
     html += '<div class="quick" style="margin-bottom:8px">' +
       (t.remaining > 0
@@ -976,7 +987,17 @@
     if (act === 'statement') { openStatement(el.getAttribute('data-id')); return; }
     if (act === 'copy-val') {
       var cv = el.getAttribute('data-val') || '';
-      copyText(cv).then(function (ok) { toast(ok ? 'تم النسخ: ' + cv : 'مش قادر أنسخ', ok ? 'ok' : 'err'); });
+      var oldHtml = el.innerHTML;
+      copyText(cv).then(function (ok) {
+        if (!ok) { toast('مش قادر أنسخ', 'err'); return; }
+        var w = el.offsetWidth;
+        el.style.minWidth = w + 'px';
+        el.classList.add('copied');
+        el.innerHTML = 'اتنسخ ✓';
+        setTimeout(function () {
+          if (el.isConnected) { el.innerHTML = oldHtml; el.classList.remove('copied'); el.style.minWidth = ''; }
+        }, 1600);
+      });
       return;
     }
     if (act === 'share-code') { shareCode(); return; }
