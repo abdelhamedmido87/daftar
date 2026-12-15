@@ -1323,9 +1323,11 @@
       var rfi = document.createElement('input');
       rfi.type = 'file';
       rfi.accept = '.json,application/json,text/plain';
+      rfi.style.display = 'none';
+      document.body.appendChild(rfi);
       rfi.addEventListener('change', function () {
         var f = rfi.files && rfi.files[0];
-        if (!f) return;
+        if (!f) { rfi.remove(); return; }
         var rd = new FileReader();
         rd.onload = function () {
           var txt = String(rd.result || '');
@@ -1346,6 +1348,7 @@
           showImportPreview({ ok: true, store: st, meta: { customers: st.customers.length, sales: st.sales.length, payments: st.payments.length, at: null, shopName: (st.settings && st.settings.shopName) || '' } });
         };
         rd.readAsText(f);
+        rfi.remove();
       });
       rfi.click();
       return;
