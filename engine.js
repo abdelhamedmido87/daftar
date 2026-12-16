@@ -246,7 +246,7 @@
     var customer = (store.customers || []).find(function (c) { return c.id === customerId; }) || null;
     var sales = (store.sales || []).filter(function (s) { return s.customerId === customerId; });
     var views = sales.map(function (s) { return saleView(s, paymentsOf(store, s.id), t); });
-    var agg = { total: 0, paid: 0, remaining: 0, overdue: 0, overdueCount: 0, dueSoon: 0, dueSoonCount: 0, active: 0, done: 0, nextDue: null };
+    var agg = { total: 0, paid: 0, remaining: 0, overdue: 0, overdueCount: 0, dueSoon: 0, dueSoonCount: 0, active: 0, done: 0, nextDue: null, oldestOverdue: null };
     views.forEach(function (v) {
       agg.total = round2(agg.total + v.total);
       agg.paid = round2(agg.paid + v.paidTotal);
@@ -257,6 +257,9 @@
       agg.dueSoonCount += v.dueSoonCount;
       if (v.isDone) agg.done++; else if (!v.isEmpty) agg.active++;
       if (v.nextDue && (!agg.nextDue || v.nextDue.dueDate < agg.nextDue.dueDate)) agg.nextDue = v.nextDue;
+      v.schedule.forEach(function (r) {
+        if (r.status === 'overdue' && (!agg.oldestOverdue || r.dueDate < agg.oldestOverdue)) agg.oldestOverdue = r.dueDate;
+      });
     });
     return { customer: customer, sales: views, totals: agg };
   }
@@ -271,6 +274,9 @@
       totalSales: 0,
       collected: 0,
       remaining: 0,
+      remainingPositive: 0,
+      overpaidTotal: 0,
+      overpaidAccounts: 0,
       overdue: 0,
       overdueCount: 0,
       dueSoon: 0,
@@ -286,6 +292,8 @@
       sum.totalSales = round2(sum.totalSales + v.total);
       sum.collected = round2(sum.collected + v.paidTotal);
       sum.remaining = round2(sum.remaining + v.remaining);
+      if (v.remaining > 0) sum.remainingPositive = round2(sum.remainingPositive + v.remaining);
+      else if (v.remaining < 0) { sum.overpaidTotal = round2(sum.overpaidTotal - v.remaining); sum.overpaidAccounts++; }
       sum.overdue = round2(sum.overdue + v.overdueAmount);
       sum.overdueCount += v.overdueCount;
       sum.dueSoon = round2(sum.dueSoon + v.dueSoonAmount);
@@ -939,13 +947,18 @@
     L.push('');
     L.push('إجمالي الحساب: ' + fmtMoney(v.totals.total, cur));
     L.push('إجمالي المدفوع: ' + fmtMoney(v.totals.paid, cur));
-    L.push('الباقي: ' + fmtMoney(v.totals.remaining, cur));
+    if (v.totals.remaining < 0) {
+      L.push('الباقي: ' + fmtMoney(0, cur));
+      L.push('الحساب محتاج مراجعة — الأرقام ناقصة في الدفتر');
+    } else {
+      L.push('الباقي: ' + fmtMoney(v.totals.remaining, cur));
+    }
     if (v.totals.overdue > 0) L.push('منه متأخر: ' + fmtMoney(v.totals.overdue, cur));
     L.push('');
     v.sales.forEach(function (s) {
       if (v.sales.length > 1) {
         L.push('— ' + (s.item || 'حساب') + ' —');
-        L.push('إجمالي: ' + fmtMoney(s.total, cur) + ' · مدفوع: ' + fmtMoney(s.paidTotal, cur) + ' · باقي: ' + fmtMoney(s.remaining, cur));
+        L.push('إجمالي: ' + fmtMoney(s.total, cur) + ' · مدفوع: ' + fmtMoney(s.paidTotal, cur) + ' · باقي: ' + fmtMoney(Math.max(0, s.remaining), cur));
       }
       s.schedule.forEach(function (r) {
         var tag;

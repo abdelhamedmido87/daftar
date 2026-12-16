@@ -6,7 +6,7 @@
   var CREDIT = 'صنع بواسطة عبد الحميد صلاح وليو — كل الحقوق محفوظة';
 
   var store = null;
-  var ui = { view: 'home', customerId: null, filter: 'all', search: '', pasteRows: null, pasteText: '', deferredPrompt: null, focusSearch: false, pendingImport: null };
+  var ui = { view: 'home', customerId: null, filter: 'all', custFilter: 'all', search: '', pasteRows: null, pasteText: '', deferredPrompt: null, focusSearch: false, pendingImport: null };
   var appEl, modalEl, toastEl;
 
   /* ---------- أدوات ---------- */
@@ -118,7 +118,10 @@
 
     html += '<section class="hero">' +
       '<p class="label">المستحق على العملاء</p>' +
-      '<p class="big">' + money(t.remaining) + '</p>' +
+      '<p class="big">' + money(t.remainingPositive) + '</p>' +
+      (t.overpaidTotal > 0
+        ? '<p class="hero-note">مدفوع زيادة في ' + E.toAr(t.overpaidAccounts) + ' حساب: ' + money(t.overpaidTotal) + '</p>'
+        : '') +
       '<p class="sub">' + E.toAr(t.activeSales) + ' ' + E.plural(t.activeSales, 'حساب شغال', 'حسابين شغالين', 'حسابات شغالة', 'حساب شغال') +
       ' · ' + E.toAr(t.customers) + ' ' + E.plural(t.customers, 'عميل', 'عميل', 'عملاء', 'عميل') + '</p>' +
       '<div class="hero-row">' +
@@ -187,10 +190,17 @@
         return b.totals.remaining - a.totals.remaining;
       });
 
-    var html = '<div class="searchbar"><input id="search" type="search" inputmode="search" placeholder="دوّر باسم العميل أو التليفون" value="' + esc(ui.search) + '" autocomplete="off"></div>';
+    var withMoney = list.filter(function (v) { return v.totals.remaining > 0; }).length;
+    if (ui.custFilter === 'due') list = list.filter(function (v) { return v.totals.remaining > 0; });
+
+    var html = '<div class="searchbar"><input id="search" type="search" inputmode="search" placeholder="دوّر باسم العميل أو التليفون" value="' + esc(ui.search) + '" autocomplete="off"></div>' +
+      '<div class="chips" style="margin-top:8px">' +
+      [['all', 'الكل'], ['due', 'اللي عليه فلوس (' + E.toAr(withMoney) + ')']].map(function (f) {
+        return '<button class="chip' + (ui.custFilter === f[0] ? ' on' : '') + '" data-act="filter-cust" data-filter="' + f[0] + '">' + f[1] + '</button>';
+      }).join('') + '</div>';
 
     if (!list.length) {
-      html += '<p class="empty">' + (q ? 'مفيش نتايج للبحث ده' : 'مفيش عملاء لسه — اضغط «عميل جديد»') + '</p>';
+      html += '<p class="empty">' + (q ? 'مفيش نتايج للبحث ده' : (ui.custFilter === 'due' ? 'مفيش عملاء عليهم فلوس' : 'مفيش عملاء لسه — اضغط «عميل جديد»')) + '</p>';
       return html;
     }
     html += '<ul class="cards" style="margin-top:10px">' + list.map(function (v) {
@@ -201,7 +211,11 @@
         (t.overdue > 0 ? '<span class="pill danger">متأخر</span>' : (t.remaining <= 0 && t.total > 0 ? '<span class="pill ok">مسدد</span>' : '')) + '</span>' +
         '<span class="cust-amount">' + money(t.remaining) + '</span></span>' +
         '<span class="cust-meta">' + (c.phone ? '<span>' + esc(c.phone) + '</span>' : '<span>بدون تليفون</span>') +
-        (t.nextDue ? '<span>القسط الجاي ' + E.fmtDateShort(t.nextDue.dueDate) + '</span>' : '<span>مفيش أقساط جاية</span>') +
+        (t.oldestOverdue
+          ? '<span class="meta-overdue">متأخر من ' + E.fmtDateShort(t.oldestOverdue) + '</span>'
+          : (t.nextDue
+            ? '<span>القسط الجاي ' + E.fmtDateShort(t.nextDue.dueDate) + '</span>'
+            : '<span>' + (v.sales.length ? 'مفيش أقساط جاية' : 'مفيش أقساط') + '</span>')) +
         '</span></button></li>';
     }).join('') + '</ul>';
     return html;
@@ -233,9 +247,14 @@
     html += '<div class="mini-stats">' +
       '<div><span>إجمالي</span><strong>' + money(t.total) + '</strong></div>' +
       '<div><span>محصّل</span><strong>' + money(t.paid) + '</strong></div>' +
-      '<div class="' + (t.remaining > 0 ? 'hot' : '') + '"><span>باقي</span><strong>' + money(t.remaining) + '</strong></div>' +
+      '<div class="' + (t.remaining > 0 ? 'hot' : '') + '"><span>باقي</span><strong>' + money(Math.max(0, t.remaining)) + '</strong></div>' +
       '<div class="' + (t.overdue > 0 ? 'danger' : '') + '"><span>متأخر</span><strong>' + money(t.overdue) + '</strong></div>' +
       '</div>';
+
+    if (t.remaining < 0) {
+      html += '<div class="warn-box">مدفوع زيادة ' + money(-t.remaining) +
+        '<span>الحساب محتاج مراجعة — إجمالي الحساب في الدفتر أقل من المدفوع.</span></div>';
+    }
 
     var payRows = [];
     if (store.settings.instapay) payRows.push(['إنستا باي', store.settings.instapay]);
@@ -278,7 +297,9 @@
         '<div class="bar"><span style="width:' + pct + '%"></span></div>' +
         '<div class="sale-nums"><span>إجمالي <strong>' + money(s.total) + '</strong></span>' +
         '<span>محصّل <strong>' + money(s.paidTotal) + '</strong></span>' +
-        '<span>باقي <strong class="' + (s.remaining > 0 ? 'hot' : '') + '">' + money(s.remaining) + '</strong></span></div>';
+        (s.remaining < 0
+          ? '<span>زيادة <strong>' + money(-s.remaining) + '</strong></span>'
+          : '<span>باقي <strong class="' + (s.remaining > 0 ? 'hot' : '') + '">' + money(s.remaining) + '</strong></span>') + '</div>';
 
       if (s.schedule.length) {
         h += '<details class="sched"' + (s.overdueCount ? ' open' : '') + '><summary>جدول الأقساط (' + E.toAr(s.paidCount) + '/' + E.toAr(s.totalCount) + ' مدفوع)</summary><ul>' +
@@ -856,6 +877,7 @@
     var text = E.statementText(store, customerId, E.todayISO());
     var phone = E.waPhone(c.phone);
     var canShare = !!(navigator.share);
+    var neg = E.customerView(store, customerId, E.todayISO()).totals.remaining < 0;
     var html = '<div class="sheet-head"><h2>كشف حساب</h2><button class="x big" data-act="close">✕</button></div>' +
       '<p class="pay-who">ده اللي هيتبعت لـ <strong>' + esc(c.name) + '</strong> — بياناته هو بس.</p>' +
       '<pre class="stmt" id="stmt-text">' + esc(text) + '</pre>' +
@@ -871,8 +893,9 @@
       })() +
       '<p class="muted small">النجوم (*) حوالين اسم المحل بتخليه عريض في واتساب.</p>' +
       '<div class="sheet-actions">' +
-      (canShare ? '<button class="btn primary wide" data-act="stmt-share" data-id="' + esc(customerId) + '">مشاركة</button>' : '') +
-      (phone ? '<button class="btn ' + (canShare ? 'ghost' : 'primary') + ' wide" data-act="stmt-wa" data-id="' + esc(customerId) + '">إرسال على واتساب</button>' : '') +
+      (neg ? '<p class="form-error">الرصيد بالسالب — الحساب محتاج مراجعة في الدفتر قبل ما يتبعت للعميل.</p>' : '') +
+      (!neg && canShare ? '<button class="btn primary wide" data-act="stmt-share" data-id="' + esc(customerId) + '">مشاركة</button>' : '') +
+      (!neg && phone ? '<button class="btn ' + (canShare ? 'ghost' : 'primary') + ' wide" data-act="stmt-wa" data-id="' + esc(customerId) + '">إرسال على واتساب</button>' : '') +
       '<button class="btn ghost wide" data-act="stmt-copy" data-id="' + esc(customerId) + '">نسخ البيان</button>' +
       (phone ? '' : '<p class="muted small">مفيش رقم مسجل للعميل ده — انسخ البيان وابعته بنفسك.</p>') +
       '<button class="btn ghost wide" data-act="close">إغلاق</button>' +
@@ -1183,6 +1206,17 @@
       '<div class="pv-line"><span>دفعات</span><strong>' + E.toAr(m.payments) + '</strong></div>' +
       '</div>' +
       '<p class="muted small">تحب تعمل إيه؟ «استبدال» بيمسح اللي عندك ويحط بيانات الكود. «دمج» بيضيف الجديد بس ويسيب اللي عندك.</p>' +
+      (function () {
+        var rev = 0;
+        var pays = res.store.payments || [];
+        (res.store.sales || []).forEach(function (sl) {
+          var v = E.saleView(sl, pays.filter(function (p) { return p.saleId === sl.id; }), E.todayISO());
+          if (v.count === 0 || v.totalCount === 0 || v.remaining < 0) rev++;
+        });
+        if (!rev) return '';
+        return '<div class="warn-box">فيه ' + E.toAr(rev) + ' حساب محتاج مراجعة في الدفتر' +
+          '<span>عدد الأقساط صفر أو المدفوع أكتر من إجمالي الحساب — البيانات دي ناقصة في الدفتر الأصلي.</span></div>';
+      })() +
       '<div class="sheet-actions">' +
       '<button class="btn primary wide" data-act="apply-merge">دمج مع الموجود</button>' +
       '<button class="btn danger ghost wide" data-act="apply-replace">استبدال كل البيانات</button>' +
@@ -1232,6 +1266,7 @@
     if (act === 'nav') {
       ui.view = el.getAttribute('data-view');
       ui.filter = el.getAttribute('data-filter') || 'all';
+      ui.custFilter = 'all';
       ui.search = '';
       closeModal(); render(); window.scrollTo(0, 0); return;
     }
@@ -1250,6 +1285,7 @@
     if (act === 'edit-sale') { openSaleEdit(saleOf(id)); return; }
     if (act === 'pay') { openPayForm(el.getAttribute('data-sale'), el.getAttribute('data-amount') ? Number(el.getAttribute('data-amount')) : null); return; }
     if (act === 'filter') { ui.filter = el.getAttribute('data-filter'); render(); return; }
+    if (act === 'filter-cust') { ui.custFilter = el.getAttribute('data-filter') || 'all'; render(); return; }
     if (act === 'set-time') { openTimeModal(el.getAttribute('data-id')); return; }
     if (act === 'statement') { openStatement(el.getAttribute('data-id')); return; }
     if (act === 'copy-val') {

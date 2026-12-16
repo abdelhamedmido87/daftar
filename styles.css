@@ -95,6 +95,11 @@ a { color: var(--brand); }
 .hero .label { font-size: 14.5px; color: var(--muted); font-weight: 700; }
 .hero .big { font-size: 38px; font-weight: 900; color: var(--brand); line-height: 1.25; font-variant-numeric: tabular-nums; letter-spacing: -.5px; }
 .hero .sub { font-size: 13.5px; color: var(--muted); }
+.hero .hero-note {
+  display: inline-block; margin-top: 6px; padding: 4px 11px; border-radius: 999px;
+  background: var(--danger-soft); border: 1px solid #F3CDC7; color: var(--danger);
+  font-size: 12.5px; font-weight: 800; font-variant-numeric: tabular-nums;
+}
 .hero-row { display: flex; gap: 10px; margin-top: 12px; }
 .hero-row .mini {
   flex: 1; background: #fff; border: 1px solid var(--line); border-radius: 14px;
@@ -205,6 +210,14 @@ a { color: var(--brand); }
 .cust-name { font-weight: 800; font-size: 17px; flex: 1; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .cust-amount { font-weight: 900; font-variant-numeric: tabular-nums; font-size: 17px; }
 .cust-meta { display: flex; gap: 14px; font-size: 13px; color: var(--muted); padding-right: 52px; flex-wrap: wrap; }
+.cust-meta .meta-overdue { color: var(--danger); font-weight: 800; }
+
+.warn-box {
+  display: flex; flex-direction: column; gap: 3px; margin: 4px 0 12px;
+  padding: 10px 12px; border-radius: 14px; background: var(--danger-soft);
+  border: 1px solid #F3CDC7; color: var(--danger); font-size: 13.5px; font-weight: 800;
+}
+.warn-box span { font-weight: 400; font-size: 12.5px; color: #8A3A30; }
 
 .pill { font-size: 11.5px; font-weight: 800; padding: 2px 9px; border-radius: 999px; background: #F2EAE0; color: var(--muted); }
 .pill.danger { background: var(--danger-soft); color: var(--danger); }
