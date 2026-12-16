@@ -1460,9 +1460,11 @@
     if (act === 'import') {
       var fi = document.createElement('input');
       fi.type = 'file'; fi.accept = '.json,application/json';
+      fi.style.display = 'none';
+      document.body.appendChild(fi);
       fi.addEventListener('change', function () {
         var file = fi.files && fi.files[0];
-        if (!file) return;
+        if (!file) { fi.remove(); return; }
         var rd = new FileReader();
         rd.onload = function () {
           var res = E.importJSON(String(rd.result || ''));
@@ -1472,6 +1474,7 @@
           toast('تم استرجاع النسخة', 'ok');
         };
         rd.readAsText(file, 'utf-8');
+        fi.remove();
       });
       fi.click(); return;
     }
