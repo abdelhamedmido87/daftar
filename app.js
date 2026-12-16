@@ -6,7 +6,7 @@
   var CREDIT = 'صنع بواسطة عبد الحميد صلاح وليو — كل الحقوق محفوظة';
 
   var store = null;
-  var ui = { view: 'home', customerId: null, filter: 'all', search: '', pasteRows: null, pasteText: '', deferredPrompt: null, focusSearch: false };
+  var ui = { view: 'home', customerId: null, filter: 'all', search: '', pasteRows: null, pasteText: '', deferredPrompt: null, focusSearch: false, pendingImport: null };
   var appEl, modalEl, toastEl;
 
   /* ---------- أدوات ---------- */
@@ -1320,6 +1320,7 @@
       toast('اتفصل الحساب', 'ok'); return;
     }
     if (act === 'receive-file') {
+      ui.pendingImport = null;
       var rfi = document.createElement('input');
       rfi.type = 'file';
       rfi.accept = '.json,application/json,text/plain';
@@ -1338,6 +1339,7 @@
           if (/DAFTAR[01]:/.test(txt)) {
             E.decodeCode(txt).then(function (res) {
               if (!res.ok) { fail(res.error); return; }
+              ui.pendingImport = res;
               showImportPreview(res);
             });
             return;
@@ -1345,7 +1347,9 @@
           var imp = E.importJSON(txt);
           if (!imp.ok) { fail(imp.error); return; }
           var st = imp.store;
-          showImportPreview({ ok: true, store: st, meta: { customers: st.customers.length, sales: st.sales.length, payments: st.payments.length, at: null, shopName: (st.settings && st.settings.shopName) || '' } });
+          var res = { ok: true, store: st, meta: { customers: st.customers.length, sales: st.sales.length, payments: st.payments.length, at: null, shopName: (st.settings && st.settings.shopName) || '' } };
+          ui.pendingImport = res;
+          showImportPreview(res);
         };
         rd.readAsText(f);
         rfi.remove();
