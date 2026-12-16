@@ -160,6 +160,7 @@ a { color: var(--brand); }
 .row-main { flex: 1; display: flex; flex-direction: column; gap: 1px; text-align: right; min-width: 0; }
 .row-title { font-weight: 800; font-size: 16.5px; }
 .row-sub { font-size: 13.5px; color: var(--muted); }
+.row-installment { font-size: 12.5px; color: var(--brand); font-weight: 700; }
 .row-side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .amount { font-weight: 900; font-variant-numeric: tabular-nums; font-size: 16.5px; }
 .amount.danger { color: var(--danger); }
