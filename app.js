@@ -3,7 +3,7 @@
   'use strict';
   var E = window.Engine;
   var APP_NAME = 'دفتر المحل';
-  var CREDIT = 'صنع بواسطة عبد الحميد صلاح وليو — كل الحقوق محفوظة';
+  var CREDIT = 'صنع بواسطة عبد الحميد صلاح — كل الحقوق محفوظة';
 
   var store = null;
   var ui = { view: 'home', customerId: null, filter: 'all', custFilter: 'all', search: '', pasteRows: null, pasteText: '', deferredPrompt: null, focusSearch: false, pendingImport: null };
@@ -554,6 +554,12 @@
       '<p class="small">بيشتغل على الموبايل والكمبيوتر، ومن غير إنترنت خالص. كل البيانات متخزنة على جهازك انت بس، ومفيش أي سيرفر بيخزنها. لو فعّلت النسخة السحابية بنفسك، النسخة بتروح على Google Drive بتاعك انت.</p>' +
       '<p class="small">النسخة الاحتياطية ملف انت اللي بتنزله وبتحتفظ بيه، وفيه كمان نسخة اختيارية على حساب جوجل بتاعك لو ربطته من الإعدادات.</p>' +
       '<p class="small"><a href="privacy.html">سياسة الخصوصية</a></p>' +
+      '</section>' +
+      '<section class="block maker">' +
+      '<img class="maker-photo" src="img/maker.jpg" alt="عبد الحميد صلاح" onerror="this.remove()">' +
+      '<h3 class="maker-name">عبد الحميد صلاح</h3>' +
+      '<p class="muted small" style="margin:0">اللي عمل البرنامج</p>' +
+      '<a class="maker-mail" href="mailto:abdelhamedsalah87@gmail.com">abdelhamedsalah87@gmail.com</a>' +
       '</section>' +
       '<section class="block" style="text-align:center">' +
       '<p class="small" style="margin:0"><strong>' + esc(APP_NAME) + '</strong> — صُنع لمساعدتك في حساب الأقساط، ومجاني بالكامل.</p>' +

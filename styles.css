@@ -446,3 +446,13 @@ details.sched > summary { cursor: pointer; font-size: 14.5px; font-weight: 800; 
   background: #FDF8F1; border: 1px dashed #E7D3B8; border-radius: 14px;
   padding: 14px; margin: 0 0 12px; max-height: 46vh; overflow: auto; color: var(--ink);
 }
+
+/* ---------- صورة صاحب البرنامج ---------- */
+.maker { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+.maker-photo {
+  width: 120px; height: 120px; border-radius: 50%; object-fit: cover;
+  border: 3px solid #fff; box-shadow: var(--shadow); background: var(--brand-soft);
+  margin-bottom: 4px;
+}
+.maker-name { font-size: 18px; font-weight: 800; margin: 0; }
+.maker-mail { font-size: 12.5px; color: var(--muted); text-decoration: none; direction: ltr; display: inline-block; margin-top: 2px; }
