@@ -80,7 +80,7 @@
     return '<header class="topbar">' +
       (backTo
         ? '<button class="icon-btn" data-act="back" data-to="' + esc(backTo) + '" aria-label="رجوع">' + ICONS.back + '</button>'
-        : '<div class="brand-mark">' + ICONS.shirt + '</div>') +
+        : '<img class="brand-mark" src="icon-mark-art.png" alt="" width="44" height="44">') +
       '<div class="topbar-text"><h1>' + esc(title) + '</h1><p>' + esc(sub || '') + '</p></div>' +
       '</header>';
   }
@@ -549,7 +549,7 @@
   /* ---------- عن البرنامج ---------- */
   function aboutHTML() {
     return '<section class="hero" style="text-align:center">' +
-      '<div class="brand-mark" style="margin:0 auto 10px;background:linear-gradient(150deg,#C25434,#A03A22);width:64px;height:64px;border-radius:20px">' + ICONS.shirt + '</div>' +
+      '<img class="brand-mark brand-mark-lg" src="icon-mark.png" alt="" width="64" height="64">' +
       '<h2 style="font-size:22px">' + esc(APP_NAME) + '</h2>' +
       '<p class="sub">دفتر أقساط لمحل الملابس · نسخة ١.٠</p>' +
       '</section>' +
