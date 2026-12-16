@@ -24,7 +24,11 @@
   function byId(id) { return document.getElementById(id); }
   function customerOf(id) { return store.customers.filter(function (c) { return c.id === id; })[0] || null; }
   function saleOf(id) { return store.sales.filter(function (s) { return s.id === id; })[0] || null; }
-  function persist() { E.save(store); scheduleDriveBackup(); }
+  function persist(skipDirty) {
+    if (!skipDirty && driveState() === 'active') store.settings.driveDirty = true;
+    E.save(store);
+    if (!skipDirty) scheduleDriveBackup();
+  }
 
   var toastTimer = null;
   function toast(msg, kind) {
@@ -500,7 +504,7 @@
       '</section>';
 
     html += '<section class="block"><h2 class="h2">نقل البيانات لجهاز تاني</h2>' +
-      '<p class="muted small">البيانات على الجهاز ده بس — مفيش سيرفر ومفيش مزامنة. عشان تنقلها: اضغط «مشاركة البيانات» وابعت الكود لنفسك على واتساب، وفي الجهاز التاني افتح البرنامج ← «استلام بيانات» والصق الكود.</p>' +
+      '<p class="muted small">البيانات على الجهاز ده، وبتتزامن لوحدها مع النسخة السحابية لو ربطت حساب جوجل. عشان تنقلها من غير حساب: اضغط «مشاركة البيانات» وابعت الكود لنفسك على واتساب، وفي الجهاز التاني افتح البرنامج ← «استلام بيانات» والصق الكود.</p>' +
       '<button class="btn primary wide" data-act="share-code">مشاركة البيانات</button>' +
       '<button class="btn ghost wide" data-act="receive-code" style="margin-top:8px">استلام بيانات</button>' +
       '<p class="muted small" style="margin-top:10px"><strong>خد نسخة احتياطية كل فترة.</strong> لو الجهاز باظ أو المتصفح اتمسح، الكود أو الملف هو اللي هيرجّع كل حاجة. آخر نسخة: ' +
@@ -512,7 +516,7 @@
     var dst = driveState();
     var cloudInfo = store.settings.driveCloud;
     html += '<section class="block"><h2 class="h2">النسخة السحابية (جوجل درايف)</h2>' +
-      '<p class="muted small">لو ربطت حساب جوجل، البرنامج بيحفظ نسخة من بياناتك في مساحة خاصة بيه جوه درايف بتاعك — مش بيشوف باقي ملفاتك. النسخة بتتحدث لوحدها بعد أي تعديل بدقيقة تقريباً، ومش بتكتب فوق نسخة أحدث من غير موافقتك.</p>' +
+      '<p class="muted small">لو ربطت حساب جوجل، البرنامج بيحفظ نسخة من بياناتك في مساحة خاصة بيه جوه درايف بتاعك — مش بيشوف باقي ملفاتك. النسخة بتتحدث لوحدها بعد أي تعديل بدقيقة تقريباً، وأي تعديل من جهاز تاني بيوصل هنا أول ما تفتح البرنامج — ومش بيكتب فوق نسخة أحدث ولا بيسترجع نسخة وأنت في نص تعديل من غير موافقتك.</p>' +
       '<p class="small" id="drive-status"><strong>' + driveStatusLine() + '</strong></p>' +
       (dst === 'off'
         ? '<button class="btn primary wide" data-act="drive-connect">ربط بحساب جوجل</button>'
@@ -1042,6 +1046,7 @@
       store.settings.driveLast = new Date().toISOString();
       store.settings.lastBackup = E.todayISO();
       store.settings.driveState = 'active';
+      store.settings.driveDirty = false;
       E.save(store);
       return true;
     });
@@ -1080,6 +1085,86 @@
         })
         .catch(function () { });
     }, 60000);
+  }
+
+  /* ---------- مزامنة تلقائية عند الفتح ---------- */
+  var driveSyncing = false;
+  var driveSyncTryAt = 0;
+
+  function editingNow() {
+    if (modalEl && modalEl.innerHTML && modalEl.innerHTML.trim()) return true;
+    if (ui.view === 'settings' || ui.view === 'paste') return true;
+    var a = document.activeElement;
+    if (a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable)) return true;
+    return false;
+  }
+
+  // فتح البرنامج أو رجوعه للواجهة: يقارن النسخة السحابية باللي الجهاز شافه
+  function driveSyncOnOpen(force) {
+    if (driveState() !== 'active' || !DRIVE_CLIENT_ID) return Promise.resolve('off');
+    if (driveSyncing) return Promise.resolve('busy');
+    var now = Date.now();
+    if (!force && now - driveSyncTryAt < 15000) return Promise.resolve('throttled');
+    if (editingNow()) return Promise.resolve('editing');
+    driveSyncTryAt = now;
+    driveSyncing = true;
+    var done = function (r) { driveSyncing = false; return r; };
+
+    return driveAuth(false).then(function (tk) {
+      return driveCloudInfo(tk).then(function (info) {
+        if (!info.file) return 'none';
+        if (!info.ok) return 'unreadable';
+        var seen = store.settings.driveSeen || '';
+        var seenAt = seen ? Date.parse(seen) : 0;
+        var cloudAt = Date.parse(info.modified) || 0;
+        var cloudNewer = !seen || cloudAt > seenAt;
+        var local = driveCountsOf(store);
+        var dirty = !!store.settings.driveDirty;
+        if (local.customers === 0 && local.sales === 0) dirty = false; // جهاز فاضي: مفيش تعديلات نخاف عليها
+
+        if (cloudNewer) {
+          if (dirty) {
+            // عند الجهاز تعديلات مش مرفوعة → مفيش استرجاع تلقائي، قرار المستخدم
+            store.settings.driveState = 'decide';
+            store.settings.driveCloudAt = info.modified;
+            store.settings.driveCloud = info.store ? driveCountsOf(info.store) : null;
+            E.save(store); render();
+            showDriveDecide(info);
+            return 'conflict';
+          }
+          store = info.store;
+          store.settings.driveOn = true;
+          store.settings.driveState = 'active';
+          store.settings.driveSeen = info.modified;
+          store.settings.driveLast = info.modified;
+          store.settings.driveDirty = false;
+          store.settings.driveCloud = null;
+          store.settings.driveCloudAt = '';
+          if (driveTimer) { clearTimeout(driveTimer); driveTimer = null; }
+          E.save(store);
+          ui.pendingImport = null;
+          if (ui.view === 'customer' && !customerOf(ui.customerId)) ui.view = 'home';
+          render();
+          toast('اتحدثت من النسخة السحابية', 'ok');
+          return 'restored';
+        }
+
+        if (dirty) {
+          return driveUpload(tk, false).then(function (res) {
+            if (res && res.ok) { render(); return 'uploaded'; }
+            if (res && res.blocked === 'conflict') {
+              store.settings.driveState = 'decide';
+              store.settings.driveCloudAt = res.info.modified;
+              store.settings.driveCloud = res.info.store ? driveCountsOf(res.info.store) : null;
+              E.save(store); render(); showDriveDecide(res.info);
+              return 'conflict';
+            }
+            return 'blocked';
+          });
+        }
+        return 'in-sync';
+      });
+    }).then(done, done);
   }
 
   function driveStatusLine() {
@@ -1124,7 +1209,7 @@
           store.settings.driveState = 'active';
           store.settings.driveSeen = '';
           return driveWrite(tk, info).then(function () {
-            persist(); render();
+            persist(true); render();
             toast('اتربط بحساب جوجل', 'ok');
           });
         }
@@ -1325,8 +1410,9 @@
       store.settings.driveState = 'active';
       store.settings.driveSeen = ui.pendingImport.seen || '';
       store.settings.driveCloud = null;
+      store.settings.driveDirty = false;
       ui.pendingImport = null;
-      persist(); closeModal(); ui.view = 'home'; render();
+      persist(true); closeModal(); ui.view = 'home'; render();
       successAnim('تم استرجاع النسخة', E.toAr(store.customers.length) + ' عميل');
       return;
     }
@@ -1339,7 +1425,7 @@
       driveAuth(true).then(function (tk) { return driveUpload(tk, true); })
         .then(function () {
           store.settings.driveCloud = null; store.settings.driveCloudAt = '';
-          persist(); closeModal(); render();
+          persist(true); closeModal(); render();
           toast('النسخة السحابية اتحدثت ببيانات الجهاز ده', 'ok');
         })
         .catch(function () { toast('ماحصلتش — جرّب تاني', 'err'); });
@@ -1350,7 +1436,7 @@
       driveAuth(true).then(function (tk) { return driveUpload(tk, true); })
         .then(function () {
           store.settings.driveCloud = null;
-          persist(); closeModal(); render();
+          persist(true); closeModal(); render();
           toast('اتحدثت النسخة السحابية', 'ok');
         })
         .catch(function () { toast('ماحصلتش — جرّب تاني', 'err'); });
@@ -1363,6 +1449,7 @@
       store.settings.driveLast = '';
       store.settings.driveCloud = null;
       store.settings.driveCloudAt = '';
+      store.settings.driveDirty = false;
       driveToken = null; driveExp = 0;
       persist(); closeModal(); render();
       toast('اتفصل الحساب', 'ok'); return;
@@ -1672,7 +1759,12 @@
     }
     fireReminders();
     setInterval(fireReminders, 45000);
-    document.addEventListener('visibilitychange', function () { if (!document.hidden) fireReminders(); });
+    setTimeout(function () { driveSyncOnOpen(true); }, 1200);
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) return;
+      fireReminders();
+      driveSyncOnOpen(false);
+    });
     if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
       navigator.serviceWorker.register('sw.js').catch(function () { });
     }
