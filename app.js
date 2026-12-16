@@ -161,7 +161,8 @@
       return '<li class="row">' +
         '<button class="row-main" data-act="open-customer" data-id="' + esc(r.customerId) + '">' +
         '<span class="row-title">' + esc(r.customerName) + '</span>' +
-        '<span class="row-sub">' + esc(r.item) + ' · قسط ' + E.toAr(r.no) + ' من ' + E.toAr(r.count) + '</span>' +
+        '<span class="row-sub">' + esc(r.item) + (filter === 'overdue' ? '' : ' · قسط ' + E.toAr(r.no) + ' من ' + E.toAr(r.count)) + '</span>' +
+        (filter === 'overdue' ? '<span class="row-sub row-installment">قسط ' + E.toAr(r.no) + ' من ' + E.toAr(r.count) + '</span>' : '') +
         '<span class="row-sub">' + E.fmtDate(r.dueDate) + ' · ' + E.relDay(r.dueDate) + '</span>' +
         '</button>' +
         '<span class="row-side"><span class="amount ' + (r.status === 'overdue' ? 'danger' : '') + '">' + money(r.remaining) + '</span>' +
@@ -333,7 +334,8 @@
       return '<li class="row ' + cls + '">' +
         '<button class="row-main" data-act="open-customer" data-id="' + esc(r.customerId) + '">' +
         '<span class="row-title">' + esc(r.customerName) + '</span>' +
-        '<span class="row-sub">' + esc(r.item) + ' · قسط ' + E.toAr(r.no) + '/' + E.toAr(r.count) + '</span>' +
+        '<span class="row-sub">' + esc(r.item) + (ui.filter === 'overdue' ? '' : ' · قسط ' + E.toAr(r.no) + '/' + E.toAr(r.count)) + '</span>' +
+        (ui.filter === 'overdue' ? '<span class="row-sub row-installment">قسط ' + E.toAr(r.no) + ' من ' + E.toAr(r.count) + '</span>' : '') +
         '<span class="row-sub">' + E.fmtDate(r.dueDate) + ' · ' + E.relDay(r.dueDate) + '</span></button>' +
         '<span class="row-side"><span class="amount ' + (r.status === 'overdue' ? 'danger' : '') + '">' + money(r.remaining > 0 ? r.remaining : r.amount) + '</span>' +
         (r.remaining > 0
