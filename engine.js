@@ -275,7 +275,9 @@
       collected: 0,
       remaining: 0,
       remainingPositive: 0,
+      remainingPositiveAccounts: 0,
       overpaidTotal: 0,
+      overpaidCustomers: 0,
       overpaidAccounts: 0,
       overdue: 0,
       overdueCount: 0,
@@ -292,8 +294,7 @@
       sum.totalSales = round2(sum.totalSales + v.total);
       sum.collected = round2(sum.collected + v.paidTotal);
       sum.remaining = round2(sum.remaining + v.remaining);
-      if (v.remaining > 0) sum.remainingPositive = round2(sum.remainingPositive + v.remaining);
-      else if (v.remaining < 0) { sum.overpaidTotal = round2(sum.overpaidTotal - v.remaining); sum.overpaidAccounts++; }
+      if (v.remaining > 0) sum.remainingPositiveAccounts = round2(sum.remainingPositiveAccounts + v.remaining);
       sum.overdue = round2(sum.overdue + v.overdueAmount);
       sum.overdueCount += v.overdueCount;
       sum.dueSoon = round2(sum.dueSoon + v.dueSoonAmount);
@@ -304,6 +305,18 @@
       if (v.downPayment && String(v.createdAt || '').slice(0, 7) === monthPrefix) sum.paidThisMonth = round2(sum.paidThisMonth + v.downPayment);
     });
     sum.overdueCustomers = Object.keys(overdueCust).length;
+
+    /* المستحق والمدفوع زيادة على مستوى العميل الصافي (الحسابات اللي عند نفس العميل بيتقاصّوا) */
+    var byCustomer = {};
+    views.forEach(function (v) {
+      byCustomer[v.customerId] = round2((byCustomer[v.customerId] || 0) + v.remaining);
+      if (v.remaining < 0) sum.overpaidAccounts++;
+    });
+    Object.keys(byCustomer).forEach(function (cid) {
+      var r = byCustomer[cid];
+      if (r > 0) sum.remainingPositive = round2(sum.remainingPositive + r);
+      else if (r < 0) { sum.overpaidTotal = round2(sum.overpaidTotal - r); sum.overpaidCustomers++; }
+    });
     return { totals: sum, sales: views };
   }
 

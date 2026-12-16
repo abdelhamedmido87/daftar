@@ -120,7 +120,11 @@
       '<p class="label">المستحق على العملاء</p>' +
       '<p class="big">' + money(t.remainingPositive) + '</p>' +
       (t.overpaidTotal > 0
-        ? '<p class="hero-note">مدفوع زيادة في ' + E.toAr(t.overpaidAccounts) + ' حساب: ' + money(t.overpaidTotal) + '</p>'
+        ? '<p class="hero-note">مدفوع زيادة عند ' + E.toAr(t.overpaidCustomers) + ' عميل: ' + money(t.overpaidTotal) + '</p>'
+        : '') +
+      (E.round2(t.remainingPositiveAccounts - t.remainingPositive) > 0
+        ? '<p class="hero-note-2">مش داخل فيه ' + money(E.round2(t.remainingPositiveAccounts - t.remainingPositive)) +
+          ' — حسابات تانية لنفس العملاء اللي دفعوا زيادة</p>'
         : '') +
       '<p class="sub">' + E.toAr(t.activeSales) + ' ' + E.plural(t.activeSales, 'حساب شغال', 'حسابين شغالين', 'حسابات شغالة', 'حساب شغال') +
       ' · ' + E.toAr(t.customers) + ' ' + E.plural(t.customers, 'عميل', 'عميل', 'عملاء', 'عميل') + '</p>' +
