@@ -994,8 +994,24 @@
     var o = opts || {};
     o.headers = Object.assign({ Authorization: 'Bearer ' + token }, o.headers || {});
     return fetch('https://www.googleapis.com' + path, o).then(function (r) {
-      if (!r.ok) return r.text().then(function (t) { throw new Error('drive ' + r.status + ' ' + t.slice(0, 120)); });
+      if (!r.ok) {
+        return r.text().then(function (t) {
+          var err = new Error('drive ' + r.status + ' ' + t.slice(0, 120));
+          err.status = r.status;
+          throw err;
+        });
+      }
       return r;
+    });
+  }
+
+  // ميتا الملف مع الـETag بتاع النسخة اللي على السحابة دلوقتي
+  function driveFileMeta(token, id) {
+    return driveFetch(token, '/drive/v3/files/' + id + '?fields=id,modifiedTime').then(function (r) {
+      var etag = r.headers.get('ETag') || r.headers.get('etag') || '';
+      return r.json().then(function (j) {
+        return { id: id, modifiedTime: (j && j.modifiedTime) || '', etag: etag };
+      });
     });
   }
 
@@ -1019,14 +1035,20 @@
     });
   }
 
-  function driveWrite(token, info) {
+  // force=true: المستخدم قرر يستبدل النسخة السحابية → كتابة بدون شرط
+  function driveWrite(token, info, force) {
     var body = E.exportJSON(store);
     var p;
     if (info.file) {
-      p = driveFetch(token, '/upload/drive/v3/files/' + info.file.id + '?uploadType=media&fields=id,modifiedTime', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: body
+      p = driveFileMeta(token, info.file.id).then(function (meta) {
+        var headers = { 'Content-Type': 'application/json' };
+        // If-Match بيخلّي الكتابة ترفض (412) لو السحابة اتغيرت بعد ما قربناها
+        if (!force && meta.etag) headers['If-Match'] = meta.etag;
+        return driveFetch(token, '/upload/drive/v3/files/' + info.file.id + '?uploadType=media&fields=id,modifiedTime', {
+          method: 'PATCH',
+          headers: headers,
+          body: body
+        });
       });
     } else {
       var boundary = 'daftar' + Date.now();
@@ -1048,7 +1070,10 @@
       store.settings.driveState = 'active';
       store.settings.driveDirty = false;
       E.save(store);
-      return true;
+      return { ok: true };
+    }).catch(function (e) {
+      if (e && e.status === 412) return { conflict: true };
+      throw e;
     });
   }
 
@@ -1063,7 +1088,15 @@
         if (store.settings.driveSeen !== info.modified) return { blocked: 'conflict', info: info };
         if (local.customers === 0 && cloud && cloud.customers > 0) return { blocked: 'empty', info: info };
       }
-      return driveWrite(token, info).then(function () { return { ok: true, info: info }; });
+      return driveWrite(token, info, force).then(function (res) {
+        if (res && res.conflict) {
+          // حد تاني كتب في نفس اللحظة — مفيش كتابة، وبنجيب النسخة الجديدة ونعرض القرار
+          return driveCloudInfo(token).then(function (fresh) {
+            return { blocked: 'conflict', info: fresh };
+          }).catch(function () { return { blocked: 'conflict', info: info }; });
+        }
+        return { ok: true, info: info };
+      });
     });
   }
 
