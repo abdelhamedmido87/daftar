@@ -6,7 +6,7 @@
   var CREDIT = 'صنع بواسطة عبد الحميد صلاح — كل الحقوق محفوظة';
 
   var store = null;
-  var ui = { view: 'home', customerId: null, filter: 'all', custFilter: 'all', search: '', pasteRows: null, pasteText: '', deferredPrompt: null, focusSearch: false, pendingImport: null };
+  var ui = { view: 'home', customerId: null, merchantId: null, filter: 'all', custFilter: 'all', search: '', pasteRows: null, pasteText: '', deferredPrompt: null, focusSearch: false, pendingImport: null };
   var appEl, modalEl, toastEl;
 
   /* ---------- أدوات ---------- */
@@ -72,7 +72,8 @@
     cash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><circle cx="12" cy="12" r="2.6"/><path d="M6 12h.01M18 12h.01"/></svg>',
     shirt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3.5 12 6l3-2.5 4.5 2.6-2 4-1.7-.8V20.5h-7.6V9.3l-1.7.8-2-4z"/></svg>',
     bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1 1 12 0c0 4 1.5 5.5 2 6H4c.5-.5 2-2 2-6z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg>',
-    book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4.5h7a3 3 0 0 1 3 3v12a2.5 2.5 0 0 0-2.5-2.5H4z"/><path d="M20 4.5h-4a3 3 0 0 0-3 3"/><path d="M20 4.5v12.5h-4.5A2.5 2.5 0 0 0 13 19.5"/></svg>'
+    book: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4.5h7a3 3 0 0 1 3 3v12a2.5 2.5 0 0 0-2.5-2.5H4z"/><path d="M20 4.5h-4a3 3 0 0 0-3 3"/><path d="M20 4.5v12.5h-4.5A2.5 2.5 0 0 0 13 19.5"/></svg>',
+    store: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.6 9.5h16.8"/><path d="M4.6 9.5 6.2 4h11.6l1.6 5.5"/><path d="M5.6 9.5V20h12.8V9.5"/><path d="M9.6 20v-5.2h4.8V20"/></svg>'
   };
 
   /* ---------- الهيدر والتنقل ---------- */
@@ -86,8 +87,8 @@
   }
 
   function navHTML() {
-    var items = [['home', 'الرئيسية', ICONS.home], ['customers', 'العملاء', ICONS.users], ['installments', 'الأقساط', ICONS.list], ['alerts', 'تنبيهات', ICONS.bell], ['settings', 'الإعدادات', ICONS.gear]];
-    var active = ui.view === 'customer' ? 'customers' : (ui.view === 'about' || ui.view === 'paste' ? 'settings' : ui.view);
+    var items = [['home', 'الرئيسية', ICONS.home], ['customers', 'العملاء', ICONS.users], ['installments', 'الأقساط', ICONS.list], ['merchants', 'التجار', ICONS.store], ['alerts', 'تنبيهات', ICONS.bell], ['settings', 'الإعدادات', ICONS.gear]];
+    var active = ui.view === 'customer' ? 'customers' : (ui.view === 'merchant' ? 'merchants' : (ui.view === 'about' || ui.view === 'paste' ? 'settings' : ui.view));
     return '<nav class="tabbar">' + items.map(function (it) {
       return '<button class="tab' + (active === it[0] ? ' on' : '') + '" data-act="nav" data-view="' + it[0] + '">' + it[2] + '<span>' + it[1] + '</span></button>';
     }).join('') + '</nav>';
@@ -148,7 +149,15 @@
       '<div class="mini gold"><span>محصّل النهاردة</span><strong>' + money(todayCollected()) + '</strong></div>' +
       '<div class="mini ' + (t.overdue ? 'red' : '') + '"><span>متأخر</span><strong>' + money(t.overdue) + '</strong></div>' +
       '<div class="mini"><span>خلال ٧ أيام</span><strong>' + money(t.dueSoon) + '</strong></div>' +
-      '</div></section>';
+      '</div>' +
+      (function () {
+        var ms = E.merchantSummary(store);
+        if (!ms.count) return '';
+        return '<button class="merchant-line" data-act="nav" data-view="merchants">' +
+          '<span>متبقي للتجار</span><strong>' + money(Math.max(0, ms.remaining)) + '</strong>' +
+          '<span class="alert-arrow" style="color:#B08A4E">‹</span></button>';
+      })() +
+      '</section>';
 
     if (store.settings.demo) {
       html += '<button class="alert" style="background:var(--gold-soft);border-color:#EFD9B4;color:#7A5310" data-act="nav" data-view="settings">' +
@@ -351,6 +360,137 @@
     return html;
   }
 
+  /* ---------- التجار ---------- */
+  function merchantsHTML() {
+    var sum = E.merchantSummary(store);
+    var q = norm(ui.search);
+    var list = store.merchants.map(function (m) { return E.merchantView(store, m.id, E.todayISO()); })
+      .filter(function (v) {
+        if (!q) return true;
+        var m = v.merchant || {};
+        return norm(m.name).indexOf(q) > -1 || norm(m.phone).indexOf(q) > -1;
+      })
+      .sort(function (a, b) { return b.totals.remaining - a.totals.remaining; });
+
+    var html = '<div class="mini-stats three" style="margin-bottom:8px">' +
+      '<div><span>المشتريات</span><strong>' + money(sum.total) + '</strong></div>' +
+      '<div><span>المدفوع</span><strong>' + money(sum.paid) + '</strong></div>' +
+      '<div class="' + (sum.remaining > 0 ? 'hot' : '') + '"><span>المتبقي</span><strong>' + money(Math.max(0, sum.remaining)) + '</strong></div>' +
+      '</div>' +
+      '<p class="list-head">' + E.toAr(sum.count) + ' ' + E.plural(sum.count, 'تاجر', 'تاجرين', 'تجار', 'تاجر') +
+      ' · ' + E.toAr(sum.purchases) + ' ' + E.plural(sum.purchases, 'فاتورة', 'فاتورتين', 'فواتير', 'فاتورة') + '</p>';
+
+    html += '<div class="quick" style="margin-top:0">' +
+      '<button class="btn primary" data-act="new-purchase" style="flex:1">' + ICONS.plus + ' شراء بضاعة</button>' +
+      '<button class="btn ghost" data-act="new-merchant-pay" style="flex:1">' + ICONS.cash + ' دفعة لتاجر</button>' +
+      '</div>';
+
+    if (sum.overpaidTotal > 0) {
+      html += '<div class="warn-box">مدفوع زيادة عند ' + E.toAr(sum.overpaid) + ' ' + E.plural(sum.overpaid, 'تاجر', 'تاجرين', 'تجار', 'تاجر') + ': ' + money(sum.overpaidTotal) +
+        '<span>راجع الفواتير والدفعات — المدفوع أكبر من المشتريات.</span></div>';
+    }
+
+    if (!store.merchants.length) {
+      html += '<p class="empty">مفيش تجار لسه — اضغط «شراء بضاعة» واكتب اسم التاجر، أو أضف تاجر جديد.</p>' +
+        '<button class="btn ghost wide" data-act="new-merchant">إضافة تاجر جديد</button>';
+      return html;
+    }
+
+    html += '<div class="searchbar" style="margin-top:6px"><input id="search" type="search" inputmode="search" placeholder="دوّر باسم التاجر أو التليفون" value="' + esc(ui.search) + '" autocomplete="off"></div>';
+
+    if (!list.length) return html + '<p class="empty">مفيش نتايج للبحث ده</p>';
+
+    html += '<ul class="cards" style="margin-top:10px">' + list.map(function (v) {
+      var m = v.merchant, t = v.totals;
+      return '<li><button class="card cust" data-act="open-merchant" data-id="' + esc(m.id) + '">' +
+        '<span class="cust-head"><span class="avatar">' + esc((m.name || '؟').trim().charAt(0)) + '</span>' +
+        '<span class="cust-name">' + esc(m.name) +
+        (t.total > 0 && t.remaining <= 0 ? '<span class="pill ok">مسدد</span>' : (t.remaining < 0 ? '<span class="pill danger">مراجعة</span>' : '')) + '</span>' +
+        '<span class="cust-amount">' + money(Math.max(0, t.remaining)) + '</span></span>' +
+        '<span class="cust-meta">' +
+        '<span>مشتريات ' + money(t.total) + '</span>' +
+        '<span>مدفوع ' + money(t.paid) + '</span>' +
+        (m.phone ? '<span>' + esc(m.phone) + '</span>' : '<span>بدون تليفون</span>') +
+        '</span></button></li>';
+    }).join('') + '</ul>';
+    return html;
+  }
+
+  /* ---------- صفحة التاجر ---------- */
+  function merchantHTML() {
+    var v = E.merchantView(store, ui.merchantId, E.todayISO());
+    var m = v.merchant;
+    if (!m) return '<p class="empty">التاجر مش موجود</p>';
+    var t = v.totals;
+    var dial = E.toEn(m.phone || '').replace(/[^0-9+]/g, '').replace(/(?!^)\+/g, '');
+    var whatsapp = E.waPhone(E.toEn(m.phone || ''));
+
+    var html = '<div class="cust-top">' +
+      '<div class="avatar lg">' + esc((m.name || '؟').trim().charAt(0)) + '</div>' +
+      '<div><h2 class="cust-title">' + esc(m.name) + '</h2>' +
+      (m.phone ? '<a class="tel" href="tel:' + esc(m.phone) + '">' + esc(m.phone) + '</a>' : '<span class="muted">بدون تليفون</span>') +
+      (m.notes ? '<p class="notes">' + esc(m.notes) + '</p>' : '') +
+      '</div></div>';
+
+    if (/^\+?\d+$/.test(dial) && whatsapp) {
+      html += '<div class="quick contact-actions">' +
+        '<a class="btn ghost" href="tel:' + dial + '">اتصال</a>' +
+        '<a class="btn ghost" href="https://wa.me/' + whatsapp + '" target="_blank" rel="noopener noreferrer">واتساب</a>' +
+        '</div>';
+    }
+
+    html += '<div class="mini-stats three">' +
+      '<div><span>المشتريات</span><strong>' + money(t.total) + '</strong></div>' +
+      '<div><span>المدفوع</span><strong>' + money(t.paid) + '</strong></div>' +
+      '<div class="' + (t.remaining > 0 ? 'hot' : '') + '"><span>المتبقي</span><strong>' + money(Math.max(0, t.remaining)) + '</strong></div>' +
+      '</div>';
+
+    if (t.remaining < 0) {
+      html += '<div class="warn-box">مدفوع للتاجر زيادة ' + money(-t.remaining) +
+        '<span>الحساب محتاج مراجعة — المدفوع أكبر من إجمالي المشتريات.</span></div>';
+    }
+
+    html += '<div class="quick" style="margin-bottom:8px">' +
+      '<button class="btn primary" data-act="new-merchant-pay" data-id="' + esc(m.id) + '" style="flex:1">' + ICONS.cash + ' دفعة للتاجر</button>' +
+      '<button class="btn ghost" data-act="new-purchase" data-id="' + esc(m.id) + '" style="flex:1">' + ICONS.plus + ' شراء بضاعة</button>' +
+      '</div>' +
+      '<div class="quick" style="margin-top:0">' +
+      '<button class="btn gold" data-act="mstmt" data-id="' + esc(m.id) + '" style="flex:1">مشاركة كشف الحساب</button>' +
+      '<button class="btn ghost" data-act="edit-merchant" data-id="' + esc(m.id) + '" style="flex:1">تعديل البيانات</button>' +
+      '</div>';
+
+    if (!v.timeline.length) {
+      html += '<p class="empty">مفيش فواتير ولا دفعات للتاجر ده لسه</p>';
+      return html;
+    }
+
+    html += '<section class="block"><h2 class="h2">الفواتير والدفعات</h2>' +
+      '<p class="muted small" style="margin-bottom:2px">اضغط على أي فاتورة لتعديلها.</p><ul class="rows">' +
+      v.timeline.map(function (e) {
+        var isPay = (e.kind === 'payment' || e.kind === 'down');
+        var title, kindLabel;
+        if (e.kind === 'purchase') { title = e.label || 'فاتورة بضاعة'; kindLabel = 'فاتورة'; }
+        else if (e.kind === 'down') { title = 'مدفوع مع الفاتورة'; kindLabel = e.label || 'بضاعة'; }
+        else { title = e.label || 'دفعة للتاجر'; kindLabel = 'دفعة'; }
+        var inner = '<span class="row-title">' + esc(title) + '</span>' +
+          '<span class="row-sub">' + E.fmtDate(e.date) + ' · ' + esc(kindLabel) + '</span>' +
+          '<span class="row-sub">المتبقي بعدها: ' + money(e.balanceAfter) + '</span>';
+        var del = e.kind === 'purchase'
+          ? '<button class="x" data-act="del-purchase" data-id="' + esc(e.id) + '" aria-label="حذف الفاتورة">✕</button>'
+          : (e.kind === 'payment' ? '<button class="x" data-act="del-mpay" data-id="' + esc(e.id) + '" aria-label="حذف الدفعة">✕</button>' : '');
+        return '<li class="row">' +
+          (e.kind === 'purchase'
+            ? '<button class="row-main" data-act="edit-purchase" data-id="' + esc(e.id) + '">' + inner + '</button>'
+            : '<span class="row-main">' + inner + '</span>') +
+          '<span class="row-side"><span class="amount"' + (isPay ? ' style="color:var(--ok)"' : '') + '>' +
+          (isPay ? '− ' : '') + money(e.amount) + '</span>' + del + '</span>' +
+          '</li>';
+      }).join('') + '</ul></section>';
+
+    html += '<button class="btn danger ghost wide" data-act="del-merchant" data-id="' + esc(m.id) + '">حذف التاجر وكل حركاته</button>';
+    return html;
+  }
+
   /* ---------- الأقساط ---------- */
   function installmentsHTML() {
     var rows = E.installmentRows(store, E.todayISO());
@@ -546,7 +686,9 @@
     html += '<section class="block"><h2 class="h2">البيانات</h2>' +
       '<p class="muted small">' + E.toAr(t.customers) + ' ' + E.plural(t.customers, 'عميل', 'عميل', 'عملاء', 'عميل') + ' · ' +
       E.toAr(t.sales) + ' ' + E.plural(t.sales, 'حساب', 'حسابين', 'حسابات', 'حساب') + ' · ' +
-      E.toAr(store.payments.length) + ' ' + E.plural(store.payments.length, 'دفعة', 'دفعتين', 'دفعات', 'دفعة') + '</p>' +
+      E.toAr(store.payments.length) + ' ' + E.plural(store.payments.length, 'دفعة', 'دفعتين', 'دفعات', 'دفعة') +
+      (store.merchants.length ? ' · ' + E.toAr(store.merchants.length) + ' ' + E.plural(store.merchants.length, 'تاجر', 'تاجرين', 'تجار', 'تاجر') + ' · ' +
+        E.toAr(store.purchases.length) + ' ' + E.plural(store.purchases.length, 'فاتورة بضاعة', 'فاتورتين', 'فواتير بضاعة', 'فاتورة بضاعة') : '') + '</p>' +
       (function () {
         var imp = E.importedSummary(store);
         if (!imp.batches) return '';
@@ -983,6 +1125,216 @@
     return Promise.resolve(legacy());
   }
 
+  /* ---------- شراء بضاعة / دفعة لتاجر / بيانات التاجر ---------- */
+  function merchantOptions(selectedId, withNew) {
+    var merchants = store.merchants.slice().sort(function (a, b) { return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0); });
+    return '<option value="">اختار التاجر</option>' + merchants.map(function (m) {
+      return '<option value="' + esc(m.id) + '"' + (m.id === selectedId ? ' selected' : '') + '>' + esc(m.name) + (m.phone ? ' — ' + esc(m.phone) : '') + '</option>';
+    }).join('') + (withNew === false ? '' : '<option value="__new"' + (selectedId === '__new' ? ' selected' : '') + '>+ تاجر جديد</option>');
+  }
+
+  function openPurchaseForm(presetMerchantId, existing) {
+    var isEdit = !!existing;
+    var selected = existing ? existing.merchantId : (presetMerchantId || (store.merchants.length === 1 ? store.merchants[0].id : (store.merchants.length === 0 ? '__new' : '')));
+    var html = '<div class="sheet-head"><h2>' + (isEdit ? 'تعديل فاتورة' : 'شراء بضاعة') + '</h2><button class="x big" data-act="close" aria-label="إغلاق">✕</button></div>' +
+      '<form id="pu-form" novalidate>' +
+      '<div class="two"><div class="field"><label>التاريخ</label><input id="pu-date" type="date" value="' + esc(existing ? existing.date : E.todayISO()) + '"></div>' +
+      '<div class="field"><label>المدفوع الآن</label><input id="pu-paid" type="text" inputmode="decimal" placeholder="0" value="' + (existing ? esc(existing.paidNow) : '0') + '"></div></div>' +
+      '<div class="field"><label>التاجر</label><select id="pu-merchant">' + merchantOptions(selected) + '</select></div>' +
+      '<div id="pu-new" hidden>' +
+      '<div class="field"><label>اسم التاجر الجديد</label><input id="pu-name" type="text" placeholder="اسم التاجر أو المحل" autocomplete="off"></div>' +
+      '<div class="field"><label>تليفونه (اختياري)</label><input id="pu-phone" type="tel" inputmode="tel" placeholder="01xxxxxxxxx"></div>' +
+      '</div>' +
+      '<div class="field"><label>وصف البضاعة (اختياري)</label><input id="pu-item" type="text" placeholder="مثال: ١٢ بدلة رجالي" value="' + esc(existing ? existing.item : '') + '"></div>' +
+      '<div class="field"><label>إجمالي الفاتورة</label><input id="pu-total" type="text" inputmode="decimal" placeholder="0" value="' + (existing ? esc(existing.total) : '') + '"></div>' +
+      '<div id="pu-preview" class="preview"></div>' +
+      '<div id="pu-error" class="form-error" hidden></div>' +
+      '<div class="sheet-actions"><button type="submit" class="btn primary wide" style="min-height:58px">حفظ</button>' +
+      '<button type="button" class="btn ghost wide" data-act="close">إلغاء</button></div></form>';
+
+    openModal(html, 'tall');
+    var sel = byId('pu-merchant'), total = byId('pu-total'), paid = byId('pu-paid'), date = byId('pu-date');
+
+    function toggleNew() {
+      var box = byId('pu-new');
+      if (box) box.hidden = sel.value !== '__new';
+    }
+    function pv() {
+      var tt = E.num(total.value), pp = E.num(paid.value);
+      var rest = E.round2(tt - pp);
+      byId('pu-preview').innerHTML = '<div class="pv-line"><span>الباقي على الفاتورة</span><strong class="' + (rest > 0 ? 'hot' : '') + '">' + money(rest > 0 ? rest : 0) + '</strong></div>' +
+        (rest < 0 ? '<p class="muted small">المدفوع أكبر من الإجمالي بـ ' + money(-rest) + '</p>' : '');
+    }
+    sel.addEventListener('change', toggleNew);
+    total.addEventListener('input', pv); paid.addEventListener('input', pv);
+    toggleNew(); pv();
+
+    byId('pu-form').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var isNew = sel.value === '__new';
+      var d = {
+        merchantId: isNew ? '' : sel.value,
+        merchantName: isNew ? (byId('pu-name').value || '').trim() : '',
+        total: E.num(total.value), paidNow: E.num(paid.value), date: date.value
+      };
+      var errs = E.validatePurchase(d);
+      if (errs.length) {
+        var box = byId('pu-error'); box.hidden = false;
+        box.innerHTML = errs.map(function (e) { return '<div>• ' + esc(e) + '</div>'; }).join('');
+        return;
+      }
+
+      var merchant = d.merchantId ? E.merchantOf(store, d.merchantId) : null;
+      if (!merchant) {
+        var newPhone = (byId('pu-phone').value || '').trim();
+        var pk = newPhone.replace(/\D/g, '').slice(-10);
+        if (pk) merchant = store.merchants.filter(function (m) { return m.phone.replace(/\D/g, '').slice(-10) === pk; })[0] || null;
+        if (!merchant) {
+          merchant = { id: E.uid('m'), name: d.merchantName, phone: newPhone, notes: '', createdAt: E.todayISO() };
+          store.merchants.push(merchant);
+        }
+      }
+      var totalNum = E.round2(d.total), paidNum = E.round2(d.paidNow);
+      var item = byId('pu-item').value.trim();
+      if (existing) {
+        existing.merchantId = merchant.id;
+        existing.date = date.value;
+        existing.item = item;
+        existing.total = totalNum;
+        existing.paidNow = paidNum;
+      } else {
+        store.purchases.push({
+          id: E.uid('pu'), merchantId: merchant.id, item: item, total: totalNum, paidNow: paidNum,
+          date: date.value, note: '', createdAt: new Date().toISOString()
+        });
+      }
+      persist();
+      var rest = E.round2(totalNum - paidNum);
+      closeModal();
+      successAnim(isEdit ? 'تم حفظ التعديل' : 'تم حفظ الفاتورة',
+        merchant.name + ' · ' + money(totalNum) + (rest > 0 ? ' · باقي ' + money(rest) : ' · مدفوعة'),
+        function () { ui.view = 'merchant'; ui.merchantId = merchant.id; render(); window.scrollTo(0, 0); });
+    });
+  }
+
+  function openMerchantPayForm(presetMerchantId) {
+    if (!store.merchants.length) { toast('أضف تاجر الأول من «شراء بضاعة»', 'err'); return; }
+    var selected = presetMerchantId || (store.merchants.length === 1 ? store.merchants[0].id : '');
+    var html = '<div class="sheet-head"><h2>دفعة لتاجر</h2><button class="x big" data-act="close" aria-label="إغلاق">✕</button></div>' +
+      '<form id="mp-form" novalidate>' +
+      '<div class="field"><label>التاجر</label><select id="mp-merchant">' + merchantOptions(selected, false) + '</select></div>' +
+      '<div id="mp-sum" class="pay-sum"><span>المتبقي للتاجر</span><strong>—</strong></div>' +
+      '<div class="two"><div class="field"><label>المبلغ المدفوع</label><input id="mp-amount" type="text" inputmode="decimal" placeholder="0"></div>' +
+      '<div class="field"><label>التاريخ</label><input id="mp-date" type="date" value="' + E.todayISO() + '"></div></div>' +
+      '<div class="field"><label>ملاحظة (اختياري)</label><input id="mp-note" type="text" placeholder="مثال: تحويل إنستا باي"></div>' +
+      '<div id="mp-preview" class="preview"></div>' +
+      '<div id="mp-error" class="form-error" hidden></div>' +
+      '<div class="sheet-actions"><button type="submit" class="btn primary wide" style="min-height:58px">تأكيد الدفعة</button>' +
+      '<button type="button" class="btn ghost wide" data-act="close">إلغاء</button></div></form>';
+
+    openModal(html);
+    var sel = byId('mp-merchant'), amt = byId('mp-amount'), date = byId('mp-date'), note = byId('mp-note');
+
+    function current() {
+      var m = sel.value && sel.value !== '__new' ? E.merchantOf(store, sel.value) : null;
+      return m ? E.merchantView(store, m.id, E.todayISO()) : null;
+    }
+    function pv() {
+      var v = current();
+      var remaining = v ? v.totals.remaining : 0;
+      byId('mp-sum').innerHTML = '<span>المتبقي للتاجر</span><strong>' + (v ? money(Math.max(0, remaining)) : '—') + '</strong>';
+      var a = E.num(amt.value);
+      var after = E.round2(remaining - a);
+      byId('mp-preview').innerHTML = v
+        ? '<div class="pv-line"><span>المتبقي بعد الدفعة</span><strong class="' + (after <= 0 ? 'hot' : '') + '">' + money(after > 0 ? after : 0) + '</strong></div>' +
+          (after < 0 ? '<p class="muted small">الدفعة أكبر من المتبقي بـ ' + money(-after) + '</p>' : '')
+        : '<span class="muted">اختار التاجر عشان تشوف المتبقي</span>';
+    }
+    sel.addEventListener('change', pv);
+    amt.addEventListener('input', pv);
+    pv();
+
+    byId('mp-form').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var v = current();
+      if (!v) {
+        var box0 = byId('mp-error'); box0.hidden = false;
+        box0.innerHTML = '<div>• اختار التاجر</div>';
+        return;
+      }
+      var amount = E.round2(E.num(amt.value));
+      var errs = E.validateMerchantPayment({ amount: amount, remaining: v.totals.remaining, date: date.value }, store.currency);
+      if (errs.length) {
+        var box = byId('mp-error'); box.hidden = false;
+        box.innerHTML = errs.map(function (e) { return '<div>• ' + esc(e) + '</div>'; }).join('');
+        return;
+      }
+      store.merchantPayments.push({
+        id: E.uid('mp'), merchantId: v.merchant.id, amount: amount, date: date.value,
+        note: note.value.trim(), createdAt: new Date().toISOString()
+      });
+      persist();
+      var left = E.round2(v.totals.remaining - amount);
+      closeModal();
+      successAnim('تم تسجيل الدفعة', money(amount) + (left > 0 ? ' · الباقي للتاجر ' + money(left) : ' · حساب التاجر خلص'),
+        function () { ui.view = 'merchant'; ui.merchantId = v.merchant.id; render(); window.scrollTo(0, 0); });
+    });
+  }
+
+  function openMerchantForm(existing) {
+    var m = existing || { id: null, name: '', phone: '', notes: '' };
+    var html = '<div class="sheet-head"><h2>' + (existing ? 'تعديل بيانات التاجر' : 'تاجر جديد') + '</h2><button class="x big" data-act="close" aria-label="إغلاق">✕</button></div>' +
+      '<form id="mer-form" novalidate>' +
+      '<div class="field"><label>اسم التاجر</label><input id="m-name" type="text" value="' + esc(m.name) + '" autocomplete="off"></div>' +
+      '<div class="field"><label>التليفون (اختياري)</label><input id="m-phone" type="tel" inputmode="tel" value="' + esc(m.phone) + '"></div>' +
+      '<div class="field"><label>ملاحظات (اختياري)</label><input id="m-notes" type="text" value="' + esc(m.notes || '') + '"></div>' +
+      '<div id="mer-error" class="form-error" hidden></div>' +
+      '<div class="sheet-actions"><button type="submit" class="btn primary wide">حفظ</button>' +
+      '<button type="button" class="btn ghost wide" data-act="close">إلغاء</button></div></form>';
+    openModal(html);
+    byId('mer-form').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var name = byId('m-name').value.trim();
+      if (!name) {
+        var e = byId('mer-error'); e.hidden = false; e.innerHTML = '<div>• اكتب اسم التاجر</div>';
+        return;
+      }
+      if (existing) {
+        existing.name = name;
+        existing.phone = byId('m-phone').value.trim();
+        existing.notes = byId('m-notes').value.trim();
+      } else {
+        var nm = { id: E.uid('m'), name: name, phone: byId('m-phone').value.trim(), notes: byId('m-notes').value.trim(), createdAt: E.todayISO() };
+        store.merchants.push(nm);
+        ui.view = 'merchant'; ui.merchantId = nm.id;
+      }
+      persist(); closeModal(); render(); toast('تم الحفظ', 'ok');
+    });
+  }
+
+  /* ---------- كشف حساب التاجر ---------- */
+  function openMerchantStatement(merchantId) {
+    var m = E.merchantOf(store, merchantId);
+    if (!m) return;
+    var text = E.merchantStatementText(store, merchantId, E.todayISO());
+    var phone = E.waPhone(m.phone);
+    var canShare = !!(navigator.share);
+    var neg = E.merchantView(store, merchantId, E.todayISO()).totals.remaining < 0;
+    var html = '<div class="sheet-head"><h2>كشف حساب التاجر</h2><button class="x big" data-act="close" aria-label="إغلاق">✕</button></div>' +
+      '<p class="pay-who">ده اللي هيتبعت لـ <strong>' + esc(m.name) + '</strong> — حساباته هو بس.</p>' +
+      '<pre class="stmt" id="stmt-text">' + esc(text) + '</pre>' +
+      '<p class="muted small">النجوم (*) حوالين اسم المحل بتخليه عريض في واتساب.</p>' +
+      '<div class="sheet-actions">' +
+      (neg ? '<p class="form-error">الرصيد بالسالب — الحساب محتاج مراجعة في الدفتر قبل ما يتبعت للتاجر.</p>' : '') +
+      (!neg && canShare ? '<button class="btn primary wide" data-act="mstmt-share" data-id="' + esc(merchantId) + '">مشاركة</button>' : '') +
+      (!neg && phone ? '<button class="btn ' + (canShare ? 'ghost' : 'primary') + ' wide" data-act="mstmt-wa" data-id="' + esc(merchantId) + '">إرسال على واتساب</button>' : '') +
+      '<button class="btn ghost wide" data-act="mstmt-copy" data-id="' + esc(merchantId) + '">نسخ البيان</button>' +
+      (phone ? '' : '<p class="muted small">مفيش رقم مسجل للتاجر ده — انسخ البيان وابعته بنفسك.</p>') +
+      '<button class="btn ghost wide" data-act="close">إغلاق</button>' +
+      '</div>';
+    openModal(html, 'tall');
+  }
+
   /* ---------- النسخة السحابية (Google Drive) ---------- */
   var DRIVE_CLIENT_ID = '513419758388-5dd4rqah2anuvvhkl6m22h27hsbke7vn.apps.googleusercontent.com';
   var DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
@@ -997,8 +1349,16 @@
     return {
       customers: (st.customers || []).length,
       sales: (st.sales || []).length,
-      payments: (st.payments || []).length
+      payments: (st.payments || []).length,
+      merchants: (st.merchants || []).length,
+      purchases: (st.purchases || []).length,
+      merchantPayments: (st.merchantPayments || []).length
     };
+  }
+
+  /* فيه بيانات محلية تستاهل تتزامن؟ (عملاء أو حسابات أو تجار/فواتير) */
+  function driveHasLocalData(c) {
+    return !!(c && (c.customers || c.sales || c.merchants || c.purchases));
   }
 
   function loadGis() {
@@ -1234,7 +1594,7 @@
             if (cmp === 'unknown') return { blocked: 'conflict', why: 'unknown', info: info };
             var local = driveCountsOf(store);
             var cloud = info.store ? driveCountsOf(info.store) : null;
-            if (local.customers === 0 && local.sales === 0 && cloud && cloud.customers > 0) return { blocked: 'empty', info: info };
+            if (!driveHasLocalData(local) && cloud && driveHasLocalData(cloud)) return { blocked: 'empty', info: info };
           }
           return driveWrite(token, info).then(function () { return { ok: true, info: info }; });
         });
@@ -1248,7 +1608,7 @@
     driveTimer = setTimeout(function () {
       driveTimer = null;
       var local = driveCountsOf(store);
-      if (local.customers === 0 && local.sales === 0) return; // مفيش بيانات محلية → مفيش رفع تلقائي
+      if (!driveHasLocalData(local)) return; // مفيش بيانات محلية → مفيش رفع تلقائي
       driveAuth(false).then(function (tk) { return driveUpload(tk, false); })
         .then(function (res) {
           if (!res || res.ok) return;
@@ -1295,7 +1655,7 @@
         var cmp = driveTagCompare(info);
         var local = driveCountsOf(store);
         var dirty = !!store.settings.driveDirty;
-        if (local.customers === 0 && local.sales === 0) dirty = false; // جهاز فاضي: مفيش تعديلات نخاف عليها
+        if (!driveHasLocalData(local)) dirty = false; // جهاز فاضي: مفيش تعديلات نخاف عليها
 
         if (cmp === 'changed' || cmp === 'unknown') {
           store.settings.driveState = 'decide';
@@ -1346,6 +1706,8 @@
       '<div class="pv-line"><span>عملاء</span><strong>' + E.toAr(c.customers) + '</strong></div>' +
       '<div class="pv-line"><span>حسابات</span><strong>' + E.toAr(c.sales) + '</strong></div>' +
       '<div class="pv-line"><span>دفعات</span><strong>' + E.toAr(c.payments) + '</strong></div>' +
+      '<div class="pv-line"><span>تجار</span><strong>' + E.toAr(c.merchants || 0) + '</strong></div>' +
+      '<div class="pv-line"><span>فواتير بضاعة</span><strong>' + E.toAr(c.purchases || 0) + '</strong></div>' +
       '</div>';
   }
 
@@ -1577,6 +1939,36 @@
     if (act === 'filter-cust') { ui.custFilter = el.getAttribute('data-filter') || 'all'; render(); return; }
     if (act === 'set-time') { openTimeModal(el.getAttribute('data-id')); return; }
     if (act === 'statement') { openStatement(el.getAttribute('data-id')); return; }
+    if (act === 'open-merchant') { ui.view = 'merchant'; ui.merchantId = id; ui.search = ''; render(); window.scrollTo(0, 0); return; }
+    if (act === 'new-merchant') { openMerchantForm(null); return; }
+    if (act === 'edit-merchant') { openMerchantForm(E.merchantOf(store, id)); return; }
+    if (act === 'new-purchase') { openPurchaseForm(el.getAttribute('data-id') || null); return; }
+    if (act === 'edit-purchase') {
+      var pu = (store.purchases || []).filter(function (p) { return p.id === id; })[0];
+      if (pu) openPurchaseForm(null, pu);
+      return;
+    }
+    if (act === 'new-merchant-pay') { openMerchantPayForm(el.getAttribute('data-id') || null); return; }
+    if (act === 'mstmt') { openMerchantStatement(el.getAttribute('data-id')); return; }
+    if (act === 'mstmt-copy') {
+      var mt = E.merchantStatementText(store, el.getAttribute('data-id'), E.todayISO());
+      copyText(mt).then(function (ok) { toast(ok ? 'تم نسخ البيان' : 'مش قادر أنسخ — علّم على النص وانسخه', ok ? 'ok' : 'err'); });
+      return;
+    }
+    if (act === 'mstmt-wa') {
+      var mw = E.merchantOf(store, el.getAttribute('data-id'));
+      var mph = mw ? E.waPhone(mw.phone) : '';
+      if (!mph) { toast('مفيش رقم للتاجر ده', 'err'); return; }
+      var mwt = E.merchantStatementText(store, el.getAttribute('data-id'), E.todayISO());
+      window.open('https://wa.me/' + mph + '?text=' + encodeURIComponent(mwt), '_blank');
+      return;
+    }
+    if (act === 'mstmt-share') {
+      var ms = E.merchantOf(store, el.getAttribute('data-id'));
+      var mst = E.merchantStatementText(store, el.getAttribute('data-id'), E.todayISO());
+      navigator.share({ title: 'كشف حساب تاجر — ' + (ms ? ms.name : ''), text: mst }).catch(function () { });
+      return;
+    }
     if (act === 'copy-val') {
       var cv = el.getAttribute('data-val') || '';
       var oldHtml = el.innerHTML;
@@ -1739,7 +2131,8 @@
       var merged = E.mergeStore(store, ui.pendingImport.store);
       store = merged.store; ui.pendingImport = null;
       persist(); closeModal(); ui.view = 'home'; render();
-      successAnim('تم الدمج', E.toAr(merged.added.customers) + ' عميل جديد · ' + E.toAr(merged.added.sales) + ' حساب');
+      successAnim('تم الدمج', E.toAr(merged.added.customers) + ' عميل جديد · ' + E.toAr(merged.added.sales) + ' حساب' +
+        (merged.added.merchants ? ' · ' + E.toAr(merged.added.merchants) + ' تاجر' : ''));
       return;
     }
     if (act === 'stmt-copy') {
@@ -1789,6 +2182,27 @@
       store.sales = store.sales.filter(function (s) { return s.id !== id; });
       store.payments = store.payments.filter(function (p) { return p.saleId !== id; });
       persist(); render(); toast('تم حذف البيع'); return;
+    }
+    if (act === 'del-purchase') {
+      if (!confirm('تحذف فاتورة الشراء دي؟ المتبقي للتاجر هيرجع زي ما كان.')) return;
+      store.purchases = store.purchases.filter(function (p) { return p.id !== id; });
+      persist(); render(); toast('تم حذف الفاتورة'); return;
+    }
+    if (act === 'del-mpay') {
+      if (!confirm('تحذف الدفعة دي؟ المتبقي للتاجر هيزيد زي ما كان.')) return;
+      store.merchantPayments = store.merchantPayments.filter(function (p) { return p.id !== id; });
+      persist(); render(); toast('تم حذف الدفعة'); return;
+    }
+    if (act === 'del-merchant') {
+      var dm = E.merchantOf(store, id);
+      if (!dm) return;
+      var dv = E.merchantView(store, id, E.todayISO());
+      if (!confirm('هيتم حذف «' + dm.name + '» مع ' + E.toAr(dv.totals.count) + ' فاتورة و ' + E.toAr(dv.totals.payments) + ' دفعة. متأكد؟')) return;
+      store.merchants = store.merchants.filter(function (m) { return m.id !== id; });
+      store.purchases = (store.purchases || []).filter(function (p) { return p.merchantId !== id; });
+      store.merchantPayments = (store.merchantPayments || []).filter(function (p) { return p.merchantId !== id; });
+      ui.view = 'merchants'; ui.merchantId = null;
+      persist(); render(); toast('تم حذف التاجر'); return;
     }
     if (act === 'save-shop') {
       var inp = byId('shop-name');
@@ -1911,6 +2325,8 @@
   function mainHTML() {
     if (ui.view === 'customer') return customerHTML();
     if (ui.view === 'customers') return customersHTML();
+    if (ui.view === 'merchant') return merchantHTML();
+    if (ui.view === 'merchants') return merchantsHTML();
     if (ui.view === 'installments') return installmentsHTML();
     if (ui.view === 'alerts') return alertsHTML();
     if (ui.view === 'settings') return settingsHTML();
@@ -1924,16 +2340,19 @@
     var titles = {
       home: [store.settings.shopName || APP_NAME, 'النهاردة ' + E.fmtDate(E.todayISO())],
       customers: ['العملاء', E.toAr(store.customers.length) + ' ' + E.plural(store.customers.length, 'عميل', 'عميل', 'عملاء', 'عميل')],
+      merchants: ['التجار', 'كل تاجر اشترى بكام وفاضل له كام'],
       installments: ['الأقساط', 'كل الأقساط ومواعيدها'],
       alerts: ['تنبيهات', 'مواعيد التذكير بالأقساط'],
       settings: ['الإعدادات', 'النسخ الاحتياطي والتثبيت'],
       about: ['عن البرنامج', APP_NAME],
       paste: ['لصق سريع', 'الصق قايمة والبرنامج يفهمها'],
-      customer: [(customerOf(ui.customerId) || {}).name || 'عميل', 'بيانات العميل وأقساطه']
+      customer: [(customerOf(ui.customerId) || {}).name || 'عميل', 'بيانات العميل وأقساطه'],
+      merchant: [(E.merchantOf(store, ui.merchantId) || {}).name || 'تاجر', 'فواتير البضاعة والدفعات']
     };
     var t = titles[ui.view] || titles.home;
     var back = null;
     if (ui.view === 'customer') back = 'customers';
+    if (ui.view === 'merchant') back = 'merchants';
     if (ui.view === 'about' || ui.view === 'paste') back = 'settings';
 
     appEl.innerHTML = '<div class="shell">' + headerHTML(t[0], t[1], back) + navHTML() +
