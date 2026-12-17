@@ -1863,7 +1863,20 @@
 
   function showImportPreview(res) {
     var m = res.meta;
+    var st = res.store || {};
+    var nMer = (st.merchants || []).length;
+    var nPur = (st.purchases || []).length;
+    var nMpay = (st.merchantPayments || []).length;
+    var tradersLine = (nMer || nPur || nMpay)
+      ? '<div class="preview" style="margin-bottom:10px">' +
+        '<div class="pv-line"><span>الكود فيه</span><strong>' + E.toAr(nMer) + ' تاجر · ' + E.toAr(nPur) + ' فاتورة بضاعة' +
+        (nMpay ? ' · ' + E.toAr(nMpay) + ' دفعة' : '') + '</strong></div></div>'
+      : '';
     var html = '<div class="sheet-head"><h2>البيانات اللي في الكود</h2><button class="x big" data-act="close">✕</button></div>' +
+      tradersLine +
+      '<p class="muted small">دوس «دمج مع الموجود» — بيضيف الجديد على بياناتك، وما بيمسحش حاجة عندك.</p>' +
+      '<div class="sheet-actions" style="margin-bottom:12px">' +
+      '<button class="btn primary wide" data-act="apply-merge">دمج مع الموجود</button></div>' +
       '<div class="preview" style="margin-bottom:12px">' +
       (m.shopName ? '<div class="pv-line"><span>المحل</span><strong>' + esc(m.shopName) + '</strong></div>' : '') +
       (m.at ? '<div class="pv-line"><span>اتعملت</span><strong>' + E.fmtDate(String(m.at).slice(0, 10)) + '</strong></div>' : '') +
@@ -1871,7 +1884,7 @@
       '<div class="pv-line"><span>حسابات</span><strong>' + E.toAr(m.sales) + '</strong></div>' +
       '<div class="pv-line"><span>دفعات</span><strong>' + E.toAr(m.payments) + '</strong></div>' +
       '</div>' +
-      '<p class="muted small">تحب تعمل إيه؟ «استبدال» بيمسح اللي عندك ويحط بيانات الكود. «دمج» بيضيف الجديد بس ويسيب اللي عندك.</p>' +
+      '<p class="muted small">«استبدال» بيمسح اللي عندك ويحط بيانات الكود مكانها — مش محتاجه في حالة الدمج.</p>' +
       (function () {
         var rev = 0;
         var pays = res.store.payments || [];
@@ -1884,8 +1897,7 @@
           '<span>عدد الأقساط صفر أو المدفوع أكتر من إجمالي الحساب — البيانات دي ناقصة في الدفتر الأصلي.</span></div>';
       })() +
       '<div class="sheet-actions">' +
-      '<button class="btn primary wide" data-act="apply-merge">دمج مع الموجود</button>' +
-      '<button class="btn danger ghost wide" data-act="apply-replace">استبدال كل البيانات</button>' +
+      '<button class="btn danger ghost wide" data-act="apply-replace">استبدال كل البيانات (بيمسح اللي عندك)</button>' +
       '<button class="btn ghost wide" data-act="close">إلغاء</button></div>';
     openModal(html, 'tall');
   }
@@ -2146,8 +2158,15 @@
       var merged = E.mergeStore(store, ui.pendingImport.store);
       store = merged.store; ui.pendingImport = null;
       persist(); closeModal(); ui.view = 'home'; render();
-      successAnim('تم الدمج', E.toAr(merged.added.customers) + ' عميل جديد · ' + E.toAr(merged.added.sales) + ' حساب' +
-        (merged.added.merchants ? ' · ' + E.toAr(merged.added.merchants) + ' تاجر' : ''));
+      var add = merged.added, bits = [];
+      if (add.customers) bits.push(E.toAr(add.customers) + ' عميل');
+      if (add.sales) bits.push(E.toAr(add.sales) + ' حساب');
+      if (add.payments) bits.push(E.toAr(add.payments) + ' دفعة');
+      if (add.merchants) bits.push(E.toAr(add.merchants) + ' تاجر');
+      if (add.purchases) bits.push(E.toAr(add.purchases) + ' فاتورة بضاعة');
+      if (add.merchantPayments) bits.push(E.toAr(add.merchantPayments) + ' دفعة لتاجر');
+      if (!bits.length) { toast('مفيش حاجة جديدة — البيانات دي متضافة عندك بالفعل', 'err'); return; }
+      successAnim('تم الدمج', bits.join(' · '));
       return;
     }
     if (act === 'stmt-copy') {
