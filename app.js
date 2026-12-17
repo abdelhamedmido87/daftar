@@ -546,6 +546,21 @@
     return html;
   }
 
+  function driveFingerprintLine() {
+    if (driveState() === 'off') return 'النسخة السحابية مش مربوطة بحساب جوجل.';
+    var tag = store.settings.driveTagSeen || '';
+    var kind = store.settings.driveTagKind || '';
+    var at = store.settings.driveTagAt || '';
+    var when = '';
+    if (at) {
+      var d = new Date(at);
+      if (!isNaN(d.getTime())) when = ' — اتقرت ' + E.toAr(('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2));
+    }
+    if (!tag && !at) return 'لسه مفيش قراءة من درايف في الجلسة دي.';
+    if (!tag) return 'آخر بصمة من درايف: مفيش. درايف مبيرجّعش بصمة نسخة، فالأول بيتسأل مرة واحدة في الجلسة.' + when;
+    return 'آخر بصمة من درايف: ' + (kind === 'etag' ? 'ETag' : 'headRevisionId') + ' ' + tag + when;
+  }
+
   /* ---------- عن البرنامج ---------- */
   function aboutHTML() {
     return '<section class="hero" style="text-align:center">' +
@@ -564,6 +579,11 @@
       '<h3 class="maker-name">عبد الحميد صلاح</h3>' +
       '<p class="muted small" style="margin:0">اللي عمل البرنامج</p>' +
       '<a class="maker-mail" href="mailto:abdelhamedsalah87@gmail.com">abdelhamedsalah87@gmail.com</a>' +
+      '</section>' +
+      '<section class="block">' +
+      '<h2 class="h2">النسخة السحابية</h2>' +
+      '<p class="small" id="drive-fingerprint">' + esc(driveFingerprintLine()) + '</p>' +
+      '<p class="muted small" style="margin:0">سطر تشخيص بس: بيقول آخر بصمة نسخة قراها البرنامج من درايف، عشان تعرف إذا كان درايف بيرجّع بصمة أصلاً.</p>' +
       '</section>' +
       '<section class="block" style="text-align:center">' +
       '<p class="small" style="margin:0"><strong>' + esc(APP_NAME) + '</strong> — صُنع لمساعدتك في حساب الأقساط، ومجاني بالكامل.</p>' +
@@ -1012,6 +1032,13 @@
       var head = r.headers.get('ETag') || r.headers.get('etag') || '';
       return r.json().then(function (j) {
         j = j || {};
+        var tag = (j.etag && String(j.etag)) || head;
+        var rev = (j.headRevisionId && String(j.headRevisionId)) || (j.version ? 'v' + j.version : '');
+        // تشخيص بسيط يبان في «عن البرنامج»: آخر بصمة نسخة قراها البرنامج من درايف
+        store.settings.driveTagSeen = tag || rev || '';
+        store.settings.driveTagKind = tag ? 'etag' : (rev ? 'rev' : '');
+        store.settings.driveTagAt = new Date().toISOString();
+        E.save(store);
         return {
           id: id,
           modifiedTime: j.modifiedTime || '',

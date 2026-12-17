@@ -380,7 +380,7 @@
       currency: DEFAULT_CURRENCY,
       settings: {
         shopName: '', shopPhone: '', instapay: '',
-        vodafone: '', lastBackup: null, demo: false, driveOn: false, driveState: 'off', driveLast: '', driveSeen: '', driveTag: '', driveCloud: null, driveCloudAt: '', driveDirty: false
+        vodafone: '', lastBackup: null, demo: false, driveOn: false, driveState: 'off', driveLast: '', driveSeen: '', driveTag: '', driveTagSeen: '', driveTagKind: '', driveTagAt: '', driveCloud: null, driveCloudAt: '', driveDirty: false
       },
       customers: [],
       sales: [],
@@ -405,6 +405,9 @@
       out.settings.driveState = (s.settings.driveState === 'active' || s.settings.driveState === 'decide') ? s.settings.driveState : 'off';
       out.settings.driveSeen = typeof s.settings.driveSeen === 'string' ? s.settings.driveSeen : '';
       out.settings.driveTag = typeof s.settings.driveTag === 'string' ? s.settings.driveTag : '';
+      out.settings.driveTagSeen = typeof s.settings.driveTagSeen === 'string' ? s.settings.driveTagSeen : '';
+      out.settings.driveTagKind = (s.settings.driveTagKind === 'etag' || s.settings.driveTagKind === 'rev') ? s.settings.driveTagKind : '';
+      out.settings.driveTagAt = typeof s.settings.driveTagAt === 'string' ? s.settings.driveTagAt : '';
       out.settings.driveCloud = (s.settings.driveCloud && typeof s.settings.driveCloud === 'object') ? { customers: Number(s.settings.driveCloud.customers) || 0, sales: Number(s.settings.driveCloud.sales) || 0, payments: Number(s.settings.driveCloud.payments) || 0 } : null;
       out.settings.driveCloudAt = typeof s.settings.driveCloudAt === 'string' ? s.settings.driveCloudAt : '';
       out.settings.driveDirty = !!s.settings.driveDirty;
