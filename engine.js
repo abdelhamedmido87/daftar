@@ -3,7 +3,7 @@
   'use strict';
 
   var STORE_KEY = 'mohasab_v1';
-  var SCHEMA_VERSION = 1;
+  var SCHEMA_VERSION = 2;
   var DEFAULT_CURRENCY = 'ج.م';
   var DEFAULT_REMINDER = '09:00';
   var PERIOD_LABEL = { monthly: 'كل شهر', biweekly: 'كل ١٥ يوم', weekly: 'كل أسبوع' };
@@ -320,6 +320,86 @@
     return { totals: sum, sales: views };
   }
 
+  /* ---------- التجار (شراء البضاعة) ---------- */
+  function merchantOf(store, merchantId) {
+    return (store.merchants || []).filter(function (m) { return m.id === merchantId; })[0] || null;
+  }
+
+  function purchasesOf(store, merchantId) {
+    return (store.purchases || []).filter(function (p) { return p.merchantId === merchantId; });
+  }
+
+  function merchantPaymentsOf(store, merchantId) {
+    return (store.merchantPayments || []).filter(function (p) { return p.merchantId === merchantId; });
+  }
+
+  /* حساب التاجر: إجمالي المشتريات، المدفوع (مع الفواتير + الدفعات اللي بعدها)، والمتبقي */
+  function merchantView(store, merchantId, today) {
+    var t = today || todayISO();
+    var merchant = merchantOf(store, merchantId);
+    var purchases = purchasesOf(store, merchantId).map(function (p) {
+      var v = {
+        id: p.id, item: p.item || '', date: p.date, note: p.note || '',
+        total: round2(p.total), paidNow: round2(p.paidNow),
+        createdAt: p.createdAt || ''
+      };
+      v.remaining = round2(v.total - v.paidNow);
+      return v;
+    });
+    var payments = merchantPaymentsOf(store, merchantId).map(function (p) {
+      return { id: p.id, date: p.date, amount: round2(p.amount), note: p.note || '', createdAt: p.createdAt || '' };
+    });
+
+    var totals = { total: 0, paidNow: 0, paidLater: 0, paid: 0, remaining: 0, count: purchases.length, payments: payments.length };
+    purchases.forEach(function (p) { totals.total = round2(totals.total + p.total); totals.paidNow = round2(totals.paidNow + p.paidNow); });
+    payments.forEach(function (p) { totals.paidLater = round2(totals.paidLater + p.amount); });
+    totals.paid = round2(totals.paidNow + totals.paidLater);
+    totals.remaining = round2(totals.total - totals.paid);
+
+    /* الحركة: الفواتير والدفعات بالترتيب الزمني، ومع كل سطر المتبقي بعده */
+    var events = [];
+    purchases.forEach(function (p) {
+      events.push({ kind: 'purchase', id: p.id, date: p.date, at: p.createdAt || '', amount: p.total, paidNow: p.paidNow, label: p.item, note: p.note, seq: 0 });
+      if (p.paidNow > 0) events.push({ kind: 'down', id: p.id, date: p.date, at: p.createdAt || '', amount: p.paidNow, label: p.item, seq: 1 });
+    });
+    payments.forEach(function (p) {
+      events.push({ kind: 'payment', id: p.id, date: p.date, at: p.createdAt || '', amount: p.amount, label: p.note || '', seq: 2 });
+    });
+    events.sort(function (a, b) {
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+      if (a.at !== b.at) return a.at < b.at ? -1 : 1;
+      return a.seq - b.seq;
+    });
+    var bal = 0;
+    events.forEach(function (e) {
+      bal = round2(bal + (e.kind === 'purchase' ? e.amount : -e.amount));
+      e.balanceAfter = bal;
+    });
+    /* العرض: الأحدث الأول، وفي نفس اليوم الفاتورة قبل دفعة اليوم */
+    var timeline = events.slice().sort(function (a, b) {
+      if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+      return a.seq - b.seq;
+    });
+
+    return { merchant: merchant, purchases: purchases, payments: payments, timeline: timeline, totals: totals, today: t };
+  }
+
+  function merchantSummary(store) {
+    var out = { count: 0, total: 0, paid: 0, remaining: 0, withBalance: 0, overpaid: 0, overpaidTotal: 0, purchases: 0, payments: 0 };
+    (store.merchants || []).forEach(function (m) {
+      var v = merchantView(store, m.id);
+      out.count++;
+      out.purchases += v.totals.count;
+      out.payments += v.totals.payments;
+      out.total = round2(out.total + v.totals.total);
+      out.paid = round2(out.paid + v.totals.paid);
+      out.remaining = round2(out.remaining + v.totals.remaining);
+      if (v.totals.remaining > 0) out.withBalance++;
+      if (v.totals.remaining < 0) { out.overpaid++; out.overpaidTotal = round2(out.overpaidTotal - v.totals.remaining); }
+    });
+    return out;
+  }
+
   /* كل الأقساط في صف واحد للفرز والفلترة */
   function installmentRows(store, today) {
     var t = today || todayISO();
@@ -373,6 +453,28 @@
     return errors;
   }
 
+  function validatePurchase(data) {
+    var errors = [];
+    var total = round2(num(data.total, NaN));
+    var paidNow = round2(num(data.paidNow, 0));
+    if (!String(data.merchantName || '').trim() && !data.merchantId) errors.push('اختار التاجر أو اكتب اسمه');
+    if (!isFinite(total) || total <= 0) errors.push('إجمالي الفاتورة لازم يكون أكبر من صفر');
+    if (!isFinite(paidNow) || paidNow < 0) errors.push('المدفوع الآن مش صح — لازم يكون صفر أو أكبر');
+    if (isFinite(total) && isFinite(paidNow) && paidNow > total) errors.push('المدفوع الآن أكبر من إجمالي الفاتورة');
+    if (!isValidISO(data.date)) errors.push('التاريخ مش صح');
+    return errors;
+  }
+
+  function validateMerchantPayment(data, currency) {
+    var errors = [];
+    var amount = round2(num(data.amount, NaN));
+    var remaining = round2(num(data.remaining, 0));
+    if (!isFinite(amount) || amount <= 0) errors.push('اكتب مبلغ أكبر من صفر');
+    else if (amount > remaining + 0.009) errors.push('المبلغ أكبر من المتبقي للتاجر (' + fmtMoney(remaining, currency || DEFAULT_CURRENCY) + ')');
+    if (!isValidISO(data.date)) errors.push('التاريخ مش صح');
+    return errors;
+  }
+
   /* ---------- التخزين ---------- */
   function emptyStore() {
     return {
@@ -384,7 +486,10 @@
       },
       customers: [],
       sales: [],
-      payments: []
+      payments: [],
+      merchants: [],
+      purchases: [],
+      merchantPayments: []
     };
   }
 
@@ -458,6 +563,42 @@
         imported: p.imported ? String(p.imported) : null
       };
     });
+
+    /* التجار وشراء البضاعة: ملفات النسخ القديمة مفيهاش الحقول دي → بتبقى فاضية من غير أي خطأ */
+    var merIds = {};
+    out.merchants = (Array.isArray(s.merchants) ? s.merchants : []).filter(function (m) { return m && m.id; }).map(function (m) {
+      var row = {
+        id: String(m.id),
+        name: String(m.name || 'بدون اسم'),
+        phone: String(m.phone || ''),
+        notes: String(m.notes || ''),
+        createdAt: String(m.createdAt || '')
+      };
+      merIds[row.id] = true;
+      return row;
+    });
+    out.purchases = (Array.isArray(s.purchases) ? s.purchases : []).filter(function (p) { return p && p.id && merIds[p.merchantId]; }).map(function (p) {
+      return {
+        id: String(p.id),
+        merchantId: String(p.merchantId),
+        item: String(p.item || ''),
+        total: round2(num(p.total)),
+        paidNow: round2(num(p.paidNow)),
+        date: isValidISO(p.date) ? p.date : todayISO(),
+        note: String(p.note || ''),
+        createdAt: String(p.createdAt || '')
+      };
+    });
+    out.merchantPayments = (Array.isArray(s.merchantPayments) ? s.merchantPayments : []).filter(function (p) { return p && p.id && merIds[p.merchantId]; }).map(function (p) {
+      return {
+        id: String(p.id),
+        merchantId: String(p.merchantId),
+        amount: round2(num(p.amount)),
+        date: isValidISO(p.date) ? p.date : todayISO(),
+        note: String(p.note || ''),
+        createdAt: String(p.createdAt || '')
+      };
+    });
     return out;
   }
 
@@ -525,6 +666,23 @@
     mk(5, 4, 'حزام ومحفظة', 450, 150, 2, 'monthly', -60, [[150, -55], [150, -25]]);
     // كل ١٥ يوم، لسه ما دفعش حاجة
     mk(6, 5, 'عباية صيفي + إيشارب', 1100, 200, 3, 'biweekly', -5, []);
+
+    // التجار: شراء البضاعة والدفعات
+    store.merchants = [
+      { id: 'demo_m1', name: 'تاجر الجملة — الحسين', phone: '01033445566', notes: 'بدل رجالي', createdAt: addDaysISO(t, -85) },
+      { id: 'demo_m2', name: 'مصنع نور للقمصان', phone: '01155667788', notes: '', createdAt: addDaysISO(t, -70) },
+      { id: 'demo_m3', name: 'وردة للملابس الحريمي', phone: '', notes: '', createdAt: addDaysISO(t, -40) }
+    ];
+    store.purchases = [
+      { id: 'demo_pu1', merchantId: 'demo_m1', item: '١٢ بدلة رجالي', total: 9600, paidNow: 4000, date: addDaysISO(t, -80), note: '', createdAt: addDaysISO(t, -80) + 'T10:00:00.000Z' },
+      { id: 'demo_pu2', merchantId: 'demo_m2', item: '٣٠ قميص قطن', total: 4500, paidNow: 1500, date: addDaysISO(t, -60), note: '', createdAt: addDaysISO(t, -60) + 'T10:00:00.000Z' },
+      { id: 'demo_pu3', merchantId: 'demo_m3', item: '٨ فساتين صيفي', total: 3200, paidNow: 0, date: addDaysISO(t, -30), note: '', createdAt: addDaysISO(t, -30) + 'T10:00:00.000Z' },
+      { id: 'demo_pu4', merchantId: 'demo_m1', item: '١٠ جاكيتات شتوي', total: 5000, paidNow: 2000, date: addDaysISO(t, -12), note: '', createdAt: addDaysISO(t, -12) + 'T10:00:00.000Z' }
+    ];
+    store.merchantPayments = [
+      { id: 'demo_mp1', merchantId: 'demo_m1', amount: 3000, date: addDaysISO(t, -45), note: 'تحويل إنستا باي', createdAt: addDaysISO(t, -45) + 'T12:00:00.000Z' },
+      { id: 'demo_mp2', merchantId: 'demo_m2', amount: 1500, date: addDaysISO(t, -20), note: '', createdAt: addDaysISO(t, -20) + 'T12:00:00.000Z' }
+    ];
     return store;
   }
 
@@ -900,7 +1058,7 @@
 
   function mergeStore(base, incoming) {
     var out = normalizeStore(JSON.parse(JSON.stringify(base)));
-    var res = { customers: 0, sales: 0, payments: 0, skipped: 0 };
+    var res = { customers: 0, sales: 0, payments: 0, merchants: 0, purchases: 0, merchantPayments: 0, skipped: 0 };
     var byPhone = {}, byName = {};
     out.customers.forEach(function (c) {
       var pk = phoneKey(c.phone); if (pk) byPhone[pk] = c;
@@ -943,6 +1101,48 @@
       if (out.payments.some(function (x) { return x.id === pid; })) pid = uid('p');
       out.payments.push({ id: pid, saleId: sid, amount: round2(p.amount), date: p.date, note: p.note || '', createdAt: p.createdAt || '' });
       res.payments++;
+    });
+
+    /* التجار: نفس منطق العملاء — التطابق بالرقم أو الاسم، وتفادي التكرار */
+    var merByPhone = {}, merByName = {};
+    out.merchants.forEach(function (m) {
+      var pk2 = phoneKey(m.phone); if (pk2) merByPhone[pk2] = m;
+      var nk2 = normHeader(m.name); if (nk2 && !merByName[nk2]) merByName[nk2] = m;
+    });
+    (incoming.merchants || []).forEach(function (m) {
+      var pk = phoneKey(m.phone);
+      var target = (pk && merByPhone[pk]) || merByName[normHeader(m.name)] || null;
+      if (!target) {
+        target = { id: m.id, name: m.name, phone: m.phone || '', notes: m.notes || '', createdAt: m.createdAt || todayISO() };
+        if (out.merchants.some(function (x) { return x.id === target.id; })) target.id = uid('m');
+        out.merchants.push(target); res.merchants++;
+        if (pk) merByPhone[pk] = target;
+        var nk3 = normHeader(target.name); if (nk3 && !merByName[nk3]) merByName[nk3] = target;
+      }
+      (incoming.purchases || []).filter(function (p) { return p.merchantId === m.id; }).forEach(function (p) {
+        var dup = out.purchases.some(function (x) {
+          return x.merchantId === target.id && round2(x.total) === round2(p.total) &&
+            round2(x.paidNow) === round2(p.paidNow) && x.date === p.date;
+        });
+        if (dup) return;
+        var puid = p.id;
+        if (out.purchases.some(function (x) { return x.id === puid; })) puid = uid('pu');
+        out.purchases.push({
+          id: puid, merchantId: target.id, item: p.item || '', total: round2(p.total), paidNow: round2(p.paidNow),
+          date: p.date, note: p.note || '', createdAt: p.createdAt || ''
+        });
+        res.purchases++;
+      });
+      (incoming.merchantPayments || []).filter(function (p) { return p.merchantId === m.id; }).forEach(function (p) {
+        var dup = out.merchantPayments.some(function (x) {
+          return x.merchantId === target.id && round2(x.amount) === round2(p.amount) && x.date === p.date;
+        });
+        if (dup) return;
+        var mpid = p.id;
+        if (out.merchantPayments.some(function (x) { return x.id === mpid; })) mpid = uid('mp');
+        out.merchantPayments.push({ id: mpid, merchantId: target.id, amount: round2(p.amount), date: p.date, note: p.note || '', createdAt: p.createdAt || '' });
+        res.merchantPayments++;
+      });
     });
     return { store: out, added: res };
   }
@@ -1011,6 +1211,48 @@
     }
     var shopPhone = String(st0.shopPhone || '').trim();
     if (shopPhone) L.push('لو في أي استفسار كلمنا على ' + shopPhone);
+    return L.join('\n');
+  }
+
+  /* ---------- كشف حساب التاجر ---------- */
+
+  function merchantStatementText(store, merchantId, today) {
+    var t = today || todayISO();
+    var v = merchantView(store, merchantId, t);
+    if (!v.merchant) return '';
+    var cur = store.currency || DEFAULT_CURRENCY;
+    var shop = (store.settings && store.settings.shopName) || 'دفتر المحل';
+    var L = [];
+    L.push('*' + shop + '*');
+    L.push('كشف حساب تاجر — ' + fmtDate(t));
+    L.push('');
+    L.push('التاجر: ' + v.merchant.name);
+    if (v.merchant.phone) L.push('التليفون: ' + v.merchant.phone);
+    L.push('');
+    L.push('إجمالي المشتريات: ' + fmtMoney(v.totals.total, cur));
+    L.push('إجمالي المدفوع: ' + fmtMoney(v.totals.paid, cur));
+    if (v.totals.remaining < 0) {
+      L.push('المتبقي: ' + fmtMoney(0, cur));
+      L.push('فيه مدفوع زيادة ' + fmtMoney(-v.totals.remaining, cur) + ' — الحساب محتاج مراجعة');
+    } else {
+      L.push('المتبقي للتاجر: ' + fmtMoney(v.totals.remaining, cur));
+    }
+    L.push('');
+    if (v.purchases.length) {
+      L.push('الفواتير:');
+      v.purchases.slice().sort(function (a, b) { return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); }).forEach(function (p) {
+        L.push('• ' + fmtDate(p.date) + ' — ' + (p.item || 'بضاعة') + ' — ' + fmtMoney(p.total, cur) +
+          (p.paidNow > 0 ? ' (دفعت معاها ' + fmtMoney(p.paidNow, cur) + ')' : ''));
+      });
+      L.push('');
+    }
+    if (v.payments.length) {
+      L.push('الدفعات:');
+      v.payments.slice().sort(function (a, b) { return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); }).forEach(function (p) {
+        L.push('• ' + fmtDate(p.date) + ' — ' + fmtMoney(p.amount, cur) + (p.note ? ' — ' + p.note : ''));
+      });
+      L.push('');
+    }
     return L.join('\n');
   }
 
@@ -1095,6 +1337,10 @@
     dueDateFor: dueDateFor, daysBetween: daysBetween, fmtDate: fmtDate, fmtDateShort: fmtDateShort, relDay: relDay, plural: plural,
     uid: uid, buildSchedule: buildSchedule, saleView: saleView, customerView: customerView,
     storeSummary: storeSummary, installmentRows: installmentRows, validateSale: validateSale,
+    merchantOf: merchantOf, purchasesOf: purchasesOf, merchantPaymentsOf: merchantPaymentsOf,
+    merchantView: merchantView, merchantSummary: merchantSummary,
+    validatePurchase: validatePurchase, validateMerchantPayment: validateMerchantPayment,
+    merchantStatementText: merchantStatementText,
     emptyStore: emptyStore, normalizeStore: normalizeStore, load: load, save: save,
     makeDemoStore: makeDemoStore, exportJSON: exportJSON, importJSON: importJSON,
     parseAmount: parseAmount, parseDateFlexible: parseDateFlexible, parsePaste: parsePaste, parsePasteLine: parsePasteLine,
