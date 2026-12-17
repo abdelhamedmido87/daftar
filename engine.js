@@ -8,6 +8,10 @@
   var DEFAULT_REMINDER = '09:00';
   var PERIOD_LABEL = { monthly: 'كل شهر', biweekly: 'كل ١٥ يوم', weekly: 'كل أسبوع' };
   var PERIODS = ['monthly', 'biweekly', 'weekly'];
+  var PAY_METHODS = ['cash', 'bank', 'wallet'];
+  var PAY_METHOD_LABEL = { cash: 'نقدي', bank: 'تحويل بنكي', wallet: 'محفظة' };
+  function payMethodLabel(m) { return PAY_METHOD_LABEL[m] || 'غير محدد'; }
+  function normPayMethod(m) { return PAY_METHODS.indexOf(m) === -1 ? '' : m; }
 
   /* ---------- أرقام ---------- */
   var AR = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
@@ -385,7 +389,7 @@
       return v;
     });
     var payments = merchantPaymentsOf(store, merchantId).map(function (p) {
-      return { id: p.id, date: p.date, amount: round2(p.amount), note: p.note || '', createdAt: p.createdAt || '' };
+      return { id: p.id, date: p.date, amount: round2(p.amount), note: p.note || '', method: p.method || '', createdAt: p.createdAt || '' };
     });
 
     var totals = { total: 0, paidNow: 0, paidLater: 0, paid: 0, remaining: 0, count: purchases.length, payments: payments.length };
@@ -401,7 +405,7 @@
       if (p.paidNow > 0) events.push({ kind: 'down', id: p.id, date: p.date, at: p.createdAt || '', amount: p.paidNow, label: p.item, seq: 1 });
     });
     payments.forEach(function (p) {
-      events.push({ kind: 'payment', id: p.id, date: p.date, at: p.createdAt || '', amount: p.amount, label: p.note || '', seq: 2 });
+      events.push({ kind: 'payment', id: p.id, date: p.date, at: p.createdAt || '', amount: p.amount, label: p.note || '', method: p.method || '', seq: 2 });
     });
     events.sort(function (a, b) {
       if (a.date !== b.date) return a.date < b.date ? -1 : 1;
@@ -603,6 +607,7 @@
         amount: round2(num(p.amount)),
         date: isValidISO(p.date) ? p.date : todayISO(),
         note: String(p.note || ''),
+        method: normPayMethod(p.method),
         createdAt: String(p.createdAt || ''),
         imported: p.imported ? String(p.imported) : null
       };
@@ -640,6 +645,7 @@
         amount: round2(num(p.amount)),
         date: isValidISO(p.date) ? p.date : todayISO(),
         note: String(p.note || ''),
+        method: normPayMethod(p.method),
         createdAt: String(p.createdAt || '')
       };
     });
@@ -1155,7 +1161,7 @@
       if (!sid) return;
       var pid = p.id;
       if (out.payments.some(function (x) { return x.id === pid; })) pid = uid('p');
-      out.payments.push({ id: pid, saleId: sid, amount: round2(p.amount), date: p.date, note: p.note || '', createdAt: p.createdAt || '' });
+      out.payments.push({ id: pid, saleId: sid, amount: round2(p.amount), date: p.date, note: p.note || '', method: normPayMethod(p.method), createdAt: p.createdAt || '' });
       res.payments++;
     });
 
@@ -1196,7 +1202,7 @@
         if (dup) return;
         var mpid = p.id;
         if (out.merchantPayments.some(function (x) { return x.id === mpid; })) mpid = uid('mp');
-        out.merchantPayments.push({ id: mpid, merchantId: target.id, amount: round2(p.amount), date: p.date, note: p.note || '', createdAt: p.createdAt || '' });
+        out.merchantPayments.push({ id: mpid, merchantId: target.id, amount: round2(p.amount), date: p.date, note: p.note || '', method: normPayMethod(p.method), createdAt: p.createdAt || '' });
         res.merchantPayments++;
       });
     });
@@ -1252,7 +1258,7 @@
       });
       if (s.payments.length) {
         L.push('الدفعات:');
-        s.payments.forEach(function (p) { L.push('• ' + fmtDate(p.date) + ' — ' + fmtMoney(p.amount, cur)); });
+        s.payments.forEach(function (p) { L.push('• ' + fmtDate(p.date) + ' — ' + fmtMoney(p.amount, cur) + ' — ' + payMethodLabel(p.method)); });
       }
       L.push('');
     });
@@ -1305,7 +1311,7 @@
     if (v.payments.length) {
       L.push('الدفعات:');
       v.payments.slice().sort(function (a, b) { return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); }).forEach(function (p) {
-        L.push('• ' + fmtDate(p.date) + ' — ' + fmtMoney(p.amount, cur) + (p.note ? ' — ' + p.note : ''));
+        L.push('• ' + fmtDate(p.date) + ' — ' + fmtMoney(p.amount, cur) + ' — ' + payMethodLabel(p.method) + (p.note ? ' — ' + p.note : ''));
       });
       L.push('');
     }
@@ -1388,6 +1394,7 @@
   /* ---------- واجهة المكتبة ---------- */
   var API = {
     STORE_KEY: STORE_KEY, SCHEMA_VERSION: SCHEMA_VERSION, PERIODS: PERIODS, PERIOD_LABEL: PERIOD_LABEL,
+    PAY_METHODS: PAY_METHODS, PAY_METHOD_LABEL: PAY_METHOD_LABEL, payMethodLabel: payMethodLabel, normPayMethod: normPayMethod,
     round2: round2, toAr: toAr, toEn: toEn, num: num, fmtNum: fmtNum, fmtMoney: fmtMoney,
     todayISO: todayISO, parseISO: parseISO, isValidISO: isValidISO, addDaysISO: addDaysISO, addMonthsISO: addMonthsISO,
     dueDateFor: dueDateFor, daysBetween: daysBetween, fmtDate: fmtDate, fmtDateShort: fmtDateShort, relDay: relDay, plural: plural,

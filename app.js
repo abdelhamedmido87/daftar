@@ -391,7 +391,7 @@
       if (s.payments.length) {
         h += '<details class="sched"><summary>الدفعات (' + E.toAr(s.payments.length) + ')</summary><ul>' +
           s.payments.map(function (p) {
-            return '<li class="pay-row"><span>' + E.fmtDateShort(p.date) + '</span><strong>' + money(p.amount) + '</strong>' +
+            return '<li class="pay-row"><span>' + E.fmtDateShort(p.date) + (p.method ? ' · ' + esc(E.payMethodLabel(p.method)) : '') + '</span><strong>' + money(p.amount) + '</strong>' +
               '<button class="x" data-act="del-payment" data-id="' + esc(p.id) + '" aria-label="حذف الدفعة">✕</button></li>';
           }).join('') + '</ul></details>';
       }
@@ -517,7 +517,7 @@
         else if (e.kind === 'down') { title = 'مدفوع مع الفاتورة'; kindLabel = e.label || 'بضاعة'; }
         else { title = e.label || 'دفعة للتاجر'; kindLabel = 'دفعة'; }
         var inner = '<span class="row-title">' + esc(title) + '</span>' +
-          '<span class="row-sub">' + E.fmtDate(e.date) + ' · ' + esc(kindLabel) + '</span>' +
+          '<span class="row-sub">' + E.fmtDate(e.date) + ' · ' + esc(kindLabel) + (e.kind === 'payment' && e.method ? ' · ' + esc(E.payMethodLabel(e.method)) : '') + '</span>' +
           '<span class="row-sub">المتبقي بعدها: ' + money(e.balanceAfter) + '</span>';
         var del = e.kind === 'purchase'
           ? '<button class="x" data-act="del-purchase" data-id="' + esc(e.id) + '" aria-label="حذف الفاتورة">✕</button>'
@@ -1095,6 +1095,8 @@
       '<button type="button" class="pick" data-set="' + E.round2(v.nextDue ? v.nextDue.remaining : v.remaining) + '">قسط كامل</button>' +
       '<button type="button" class="pick" data-set="' + E.round2(v.remaining) + '">كل الباقي</button></div>' +
       '<div class="field"><label>التاريخ</label><input id="p-date" type="date" value="' + E.todayISO() + '"></div>' +
+      '<div class="field"><label>طريقة الدفع</label><select id="p-method">' +
+      '<option value="cash">نقدي</option><option value="bank">تحويل بنكي</option><option value="wallet">محفظة</option></select></div>' +
       '<div class="field"><label>ملاحظة (اختياري)</label><input id="p-note" type="text" placeholder="مثال: دفع كاش في المحل"></div>' +
       '<div id="pay-preview" class="preview"></div>' +
       '<div id="pay-error" class="form-error" hidden></div>' +
@@ -1127,7 +1129,7 @@
         e.innerHTML = errs.map(function (x) { return '<div>• ' + esc(x) + '</div>'; }).join('');
         return;
       }
-      store.payments.push({ id: E.uid('p'), saleId: saleId, amount: a, date: dt.value, note: note.value.trim(), createdAt: new Date().toISOString() });
+      store.payments.push({ id: E.uid('p'), saleId: saleId, amount: a, date: dt.value, note: note.value.trim(), method: (byId('p-method') || {}).value || 'cash', createdAt: new Date().toISOString() });
       persist();
       var left = E.round2(v.remaining - a);
       closeModal();
@@ -1288,6 +1290,8 @@
       '<div id="mp-sum" class="pay-sum"><span>المتبقي للتاجر</span><strong>—</strong></div>' +
       '<div class="two"><div class="field"><label>المبلغ المدفوع</label><input id="mp-amount" type="text" inputmode="decimal" placeholder="0"></div>' +
       '<div class="field"><label>التاريخ</label><input id="mp-date" type="date" value="' + E.todayISO() + '"></div></div>' +
+      '<div class="field"><label>طريقة الدفع</label><select id="mp-method">' +
+      '<option value="cash">نقدي</option><option value="bank">تحويل بنكي</option><option value="wallet">محفظة</option></select></div>' +
       '<div class="field"><label>ملاحظة (اختياري)</label><input id="mp-note" type="text" placeholder="مثال: تحويل إنستا باي"></div>' +
       '<div id="mp-preview" class="preview"></div>' +
       '<div id="mp-error" class="form-error" hidden></div>' +
@@ -1333,7 +1337,7 @@
       }
       store.merchantPayments.push({
         id: E.uid('mp'), merchantId: v.merchant.id, amount: amount, date: date.value,
-        note: note.value.trim(), createdAt: new Date().toISOString()
+        note: note.value.trim(), method: (byId('mp-method') || {}).value || 'cash', createdAt: new Date().toISOString()
       });
       persist();
       var left = E.round2(v.totals.remaining - amount);

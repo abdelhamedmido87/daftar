@@ -1,12 +1,12 @@
 /* محاسبة المحل — خدمة العمل بدون إنترنت */
-var CACHE = 'daftar-v29';
+var CACHE = 'daftar-v30';
 var ASSETS = [
   './',
   './index.html',
   './privacy.html',
   './styles.css',
-  './engine.js?v=29',
-  './app.js?v=29',
+  './engine.js?v=30',
+  './app.js?v=30',
   './manifest.webmanifest',
   './icon-192.png',
   './icon-512.png',
