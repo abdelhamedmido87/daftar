@@ -6,7 +6,7 @@
   var CREDIT = 'صنع بواسطة عبد الحميد صلاح — كل الحقوق محفوظة';
 
   var store = null;
-  var ui = { view: 'home', customerId: null, merchantId: null, filter: 'all', custFilter: 'all', search: '', pasteRows: null, pasteText: '', deferredPrompt: null, focusSearch: false, pendingImport: null };
+  var ui = { view: 'home', customerId: null, merchantId: null, filter: 'unpaid', custFilter: 'all', search: '', pasteRows: null, pasteText: '', deferredPrompt: null, focusSearch: false, pendingImport: null };
   var appEl, modalEl, toastEl;
 
   /* ---------- أدوات ---------- */
@@ -108,8 +108,8 @@
     var s = E.storeSummary(store, E.todayISO());
     var t = s.totals;
     var rows = E.installmentRows(store, E.todayISO());
-    var overdue = rows.filter(function (r) { return r.status === 'overdue'; }).slice(0, 6);
-    var soon = rows.filter(function (r) { return (r.status === 'soon' || r.status === 'today') && r.remaining > 0; }).slice(0, 6);
+    var overdue = rows.filter(function (r) { return r.status === 'overdue' && r.customerNet > 0; }).slice(0, 6);
+    var soon = rows.filter(function (r) { return (r.status === 'soon' || r.status === 'today') && r.remaining > 0 && r.customerNet > 0; }).slice(0, 6);
     var html = '';
 
     if (t.overdueCount > 0) {
@@ -139,10 +139,11 @@
       (t.overpaidTotal > 0
         ? '<p class="hero-note">مدفوع زيادة عند ' + E.toAr(t.overpaidCustomers) + ' عميل: ' + money(t.overpaidTotal) + '</p>'
         : '') +
-      (E.round2(t.remainingPositiveAccounts - t.remainingPositive) > 0
-        ? '<p class="hero-note-2">مش داخل فيه ' + money(E.round2(t.remainingPositiveAccounts - t.remainingPositive)) +
-          ' — حسابات تانية لنفس العملاء اللي دفعوا زيادة</p>'
-        : '') +
+      (function () {
+        var dc = E.dayCollections(store, E.todayISO());
+        if (!dc.down) return '';
+        return '<p class="hero-note-2">منه ' + money(dc.down) + ' ' + E.plural(dc.downCount, 'مقدم بيع', 'مقدمين بيع', 'مقدمات بيع', 'مقدم بيع') + ' النهاردة</p>';
+      })() +
       '<p class="sub">' + E.toAr(t.activeSales) + ' ' + E.plural(t.activeSales, 'حساب شغال', 'حسابين شغالين', 'حسابات شغالة', 'حساب شغال') +
       ' · ' + E.toAr(t.customers) + ' ' + E.plural(t.customers, 'عميل', 'عميل', 'عملاء', 'عميل') + '</p>' +
       '<div class="hero-row">' +
@@ -179,10 +180,7 @@
   }
 
   function todayCollected() {
-    var today = E.todayISO();
-    var sum = 0;
-    store.payments.forEach(function (p) { if (p.date === today) sum = E.round2(sum + p.amount); });
-    return sum;
+    return E.dayCollections(store, E.todayISO()).total;
   }
 
   function section(title, rows, filter, emptyText) {
@@ -214,7 +212,7 @@
         return norm(c.name).indexOf(q) > -1 || norm(c.phone).indexOf(q) > -1;
       })
       .sort(function (a, b) {
-        var ao = a.totals.overdue > 0 ? 0 : 1, bo = b.totals.overdue > 0 ? 0 : 1;
+        var ao = (a.totals.overdue > 0 && a.totals.remaining > 0) ? 0 : 1, bo = (b.totals.overdue > 0 && b.totals.remaining > 0) ? 0 : 1;
         if (ao !== bo) return ao - bo;
         return b.totals.remaining - a.totals.remaining;
       });
@@ -237,10 +235,13 @@
       return '<li><button class="card cust" data-act="open-customer" data-id="' + esc(c.id) + '">' +
         '<span class="cust-head"><span class="avatar">' + esc((c.name || '؟').trim().charAt(0)) + '</span>' +
         '<span class="cust-name">' + esc(c.name) +
-        (t.overdue > 0 ? '<span class="pill danger">متأخر</span>' : (t.remaining <= 0 && t.total > 0 ? '<span class="pill ok">مسدد</span>' : '')) + '</span>' +
+        (t.overdue > 0 && t.remaining > 0 ? '<span class="pill danger">متأخر</span>'
+          : (t.remaining < 0 ? '<span class="pill gold">دفع زيادة</span>'
+            : (t.total > 0 && t.remaining <= 0 ? '<span class="pill ok">مسدد</span>'
+              : (v.sales.length ? '<span class="pill warn">مراجعة</span>' : '')))) + '</span>' +
         '<span class="cust-amount">' + money(t.remaining) + '</span></span>' +
         '<span class="cust-meta">' + (c.phone ? '<span>' + esc(c.phone) + '</span>' : '<span>بدون تليفون</span>') +
-        (t.oldestOverdue
+        (t.oldestOverdue && t.remaining > 0
           ? '<span class="meta-overdue">متأخر من ' + E.fmtDateShort(t.oldestOverdue) + '</span>'
           : (t.nextDue
             ? '<span>القسط الجاي ' + E.fmtDateShort(t.nextDue.dueDate) + '</span>'
@@ -273,11 +274,12 @@
         '</div>';
     }
 
+    var overdueShown = t.remaining > 0 ? t.overdue : 0;
     html += '<div class="mini-stats">' +
       '<div><span>إجمالي</span><strong>' + money(t.total) + '</strong></div>' +
       '<div><span>محصّل</span><strong>' + money(t.paid) + '</strong></div>' +
       '<div class="' + (t.remaining > 0 ? 'hot' : '') + '"><span>باقي</span><strong>' + money(Math.max(0, t.remaining)) + '</strong></div>' +
-      '<div class="' + (t.overdue > 0 ? 'danger' : '') + '"><span>متأخر</span><strong>' + money(t.overdue) + '</strong></div>' +
+      '<div class="' + (overdueShown > 0 ? 'danger' : '') + '"><span>متأخر</span><strong>' + money(overdueShown) + '</strong></div>' +
       '</div>';
 
     if (t.remaining < 0) {
@@ -321,8 +323,9 @@
         '<div class="sale-head"><div><h3>' + esc(s.item) + '</h3>' +
         '<p class="muted" style="font-size:13.5px">' + E.fmtDate(s.firstDate) + ' · ' + E.PERIOD_LABEL[s.period] + ' · ' +
         E.toAr(s.count) + ' ' + E.plural(s.count, 'قسط', 'قسط', 'أقساط', 'قسط') + '</p></div>' +
-        '<span class="pill ' + (s.remaining <= 0 ? 'ok' : (s.overdueCount ? 'danger' : 'warn')) + '">' +
-        (s.remaining <= 0 ? 'مسدد' : (s.overdueCount ? 'متأخر' : 'منتظم')) + '</span></div>' +
+        '<span class="pill ' + (s.needsReview ? 'warn' : (s.remaining < 0 ? 'gold' : (s.remaining <= 0 ? 'ok' : (s.overdueCount ? 'danger' : 'warn')))) + '">' +
+        (s.needsReview ? 'مراجعة' : (s.remaining < 0 ? 'دفع زيادة' : (s.remaining <= 0 ? 'مسدد' : (s.overdueCount ? 'متأخر' : 'منتظم')))) + '</span></div>' +
+        (s.needsReview ? '<p class="muted small" style="color:var(--warn);font-weight:700">الحساب ده إجماليه صفر — محتاج مراجعة (مفيش أقساط ولا مبلغ).</p>' : '') +
         '<div class="bar"><span style="width:' + pct + '%"></span></div>' +
         '<div class="sale-nums"><span>إجمالي <strong>' + money(s.total) + '</strong></span>' +
         '<span>محصّل <strong>' + money(s.paidTotal) + '</strong></span>' +
@@ -494,11 +497,12 @@
   /* ---------- الأقساط ---------- */
   function installmentsHTML() {
     var rows = E.installmentRows(store, E.todayISO());
-    var filters = [['all', 'الكل'], ['overdue', 'متأخر'], ['soon', 'قريب'], ['paid', 'مدفوع']];
+    var filters = [['unpaid', 'اللي لسه'], ['overdue', 'متأخر'], ['soon', 'قريب'], ['paid', 'مدفوع'], ['all', 'الكل']];
     var list = rows.filter(function (r) {
       if (ui.filter === 'overdue') return r.status === 'overdue';
       if (ui.filter === 'soon') return r.status === 'soon' || r.status === 'today';
       if (ui.filter === 'paid') return r.status === 'paid';
+      if (ui.filter === 'all') return true;
       return r.remaining > 0;
     });
     var total = list.reduce(function (a, r) { return a + r.remaining; }, 0);
@@ -508,17 +512,28 @@
     }).join('') + '</div>';
 
     html += '<p class="list-head">' + E.toAr(list.length) + ' ' + E.plural(list.length, 'قسط', 'قسط', 'أقساط', 'قسط') + ' · ' + money(total) + '</p>';
+    if (ui.filter === 'unpaid' || ui.filter === 'all') {
+      var st2 = E.storeSummary(store, E.todayISO()).totals;
+      var diff2 = E.round2(st2.remainingPositiveAccounts - st2.remainingPositive);
+      if (diff2 > 0) {
+        html += '<p class="muted small" style="margin:-4px 2px 10px">الرقم ده إجمالي الأقساط اللي لسه. الرئيسية بتعرض ' +
+          money(st2.remainingPositive) + ' لأنها بتحسب رصيد كل عميل لوحده (حسابات العميل الواحد بتتقاصّ مع بعضها) — الفرق ' + money(diff2) + '.</p>';
+      }
+    }
     if (!list.length) return html + '<p class="empty">مفيش أقساط في القسم ده</p>';
 
     html += '<ul class="rows" style="background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:4px 14px;box-shadow:var(--shadow)">' + list.map(function (r) {
-      var cls = r.status === 'overdue' ? 'danger' : (r.status === 'paid' ? 'ok' : (r.status === 'soon' || r.status === 'today' ? 'warn' : ''));
+      /* عميل رصيده بالصافي صفر أو سالب: القسط ده متغطي بزيادة في حسابه التاني، فمش بنعلّمه «متأخر» */
+      var covered = r.remaining > 0 && r.customerNet <= 0;
+      var cls = covered ? '' : (r.status === 'overdue' ? 'danger' : (r.status === 'paid' ? 'ok' : (r.status === 'soon' || r.status === 'today' ? 'warn' : '')));
       return '<li class="row ' + cls + '">' +
         '<button class="row-main" data-act="open-customer" data-id="' + esc(r.customerId) + '">' +
         '<span class="row-title">' + esc(r.customerName) + '</span>' +
         '<span class="row-sub">' + esc(r.item) + (ui.filter === 'overdue' ? '' : ' · قسط ' + E.toAr(r.no) + '/' + E.toAr(r.count)) + '</span>' +
         (ui.filter === 'overdue' ? '<span class="row-sub row-installment">قسط ' + E.toAr(r.no) + ' من ' + E.toAr(r.count) + '</span>' : '') +
-        '<span class="row-sub">' + E.fmtDate(r.dueDate) + ' · ' + E.relDay(r.dueDate) + '</span></button>' +
-        '<span class="row-side"><span class="amount ' + (r.status === 'overdue' ? 'danger' : '') + '">' + money(r.remaining > 0 ? r.remaining : r.amount) + '</span>' +
+        '<span class="row-sub">' + E.fmtDate(r.dueDate) + ' · ' + E.relDay(r.dueDate) + '</span>' +
+        (covered ? '<span class="row-sub">مغطى برصيد زيادة عند العميل</span>' : '') + '</button>' +
+        '<span class="row-side"><span class="amount ' + (!covered && r.status === 'overdue' ? 'danger' : '') + '">' + money(r.remaining > 0 ? r.remaining : r.amount) + '</span>' +
         (r.remaining > 0
           ? '<button class="btn mini" data-act="pay" data-sale="' + esc(r.saleId) + '" data-amount="' + r.remaining + '">تحصيل</button>'
           : '<span class="tick">✓ مدفوع</span>') +
@@ -1916,7 +1931,7 @@
 
     if (act === 'nav') {
       ui.view = el.getAttribute('data-view');
-      ui.filter = el.getAttribute('data-filter') || 'all';
+      ui.filter = el.getAttribute('data-filter') || 'unpaid';
       ui.custFilter = 'all';
       ui.search = '';
       closeModal(); render(); window.scrollTo(0, 0); return;
