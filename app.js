@@ -120,6 +120,18 @@
         '<span class="alert-arrow">‹</span></button>';
     }
 
+    if (driveState() === 'decide') {
+      html += '<button class="alert" style="background:#FDECEC;border-color:#F3C6C6;color:#8C2B1F" data-act="nav" data-view="settings">' +
+        '<span class="alert-icon" style="color:#8C2B1F">' + ICONS.warn + '</span>' +
+        '<span class="alert-text"><strong>النسخة السحابية محتاجة قرارك</strong><span>النسخة اللي على درايف اتغيرت من جهاز تاني — مفيش رفع لحد ما تقرر</span></span>' +
+        '<span class="alert-arrow" style="color:#8C2B1F">‹</span></button>';
+    } else if (store.settings.driveErrorCode) {
+      html += '<button class="alert" style="background:#FDECEC;border-color:#F3C6C6;color:#8C2B1F" data-act="nav" data-view="settings">' +
+        '<span class="alert-icon" style="color:#8C2B1F">' + ICONS.warn + '</span>' +
+        '<span class="alert-text"><strong>النسخة السحابية واقفة (كود ' + esc(store.settings.driveErrorCode) + ')</strong><span>البيانات محفوظة على الجهاز، والنسخة اللي على درايف ماتحدثتش</span></span>' +
+        '<span class="alert-arrow" style="color:#8C2B1F">‹</span></button>';
+    }
+
     html += '<section class="hero">' +
       '<p class="label">المستحق على العملاء</p>' +
       '<p class="big">' + money(t.remainingPositive) + '</p>' +
@@ -546,10 +558,19 @@
     return html;
   }
 
+  function driveKindLabel(kind) {
+    if (kind === 'version') return 'version';
+    if (kind === 'headRevisionId') return 'headRevisionId';
+    if (kind === 'modifiedTime') return 'modifiedTime';
+    if (kind === 'legacy') return 'بصمة قديمة';
+    return 'مفيش';
+  }
+
+  // سطر تشخيص: نوع البصمة اللي رجعت من درايف وقيمتها (version / headRevisionId / modifiedTime)
   function driveFingerprintLine() {
     if (driveState() === 'off') return 'النسخة السحابية مش مربوطة بحساب جوجل.';
     var tag = store.settings.driveTagSeen || '';
-    var kind = store.settings.driveTagKind || '';
+    var kind = store.settings.driveTagSeenKind || '';
     var at = store.settings.driveTagAt || '';
     var when = '';
     if (at) {
@@ -557,8 +578,15 @@
       if (!isNaN(d.getTime())) when = ' — اتقرت ' + E.toAr(('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2));
     }
     if (!tag && !at) return 'لسه مفيش قراءة من درايف في الجلسة دي.';
-    if (!tag) return 'آخر بصمة من درايف: مفيش. درايف مبيرجّعش بصمة نسخة، فالأول بيتسأل مرة واحدة في الجلسة.' + when;
-    return 'آخر بصمة من درايف: ' + (kind === 'etag' ? 'ETag' : 'headRevisionId') + ' ' + tag + when;
+    if (!tag) return 'آخر قراءة من درايف رجعت من غير بصمة نسخة (ولا version ولا headRevisionId ولا modifiedTime).' + when;
+    return 'آخر بصمة من درايف: ' + driveKindLabel(kind) + ' = ' + tag + when;
+  }
+
+  function driveSavedTagLine() {
+    if (driveState() === 'off') return '';
+    var tag = store.settings.driveTag || '';
+    if (!tag) return 'البصمة المحفوظة على الجهاز: مفيش — أول ربط بيرفع عادي.';
+    return 'البصمة المحفوظة على الجهاز: ' + driveKindLabel(store.settings.driveTagKind || '') + ' = ' + tag;
   }
 
   /* ---------- عن البرنامج ---------- */
@@ -583,7 +611,8 @@
       '<section class="block">' +
       '<h2 class="h2">النسخة السحابية</h2>' +
       '<p class="small" id="drive-fingerprint">' + esc(driveFingerprintLine()) + '</p>' +
-      '<p class="muted small" style="margin:0">سطر تشخيص بس: بيقول آخر بصمة نسخة قراها البرنامج من درايف، عشان تعرف إذا كان درايف بيرجّع بصمة أصلاً.</p>' +
+      (driveSavedTagLine() ? '<p class="small" id="drive-saved-tag">' + esc(driveSavedTagLine()) + '</p>' : '') +
+      '<p class="muted small" style="margin:0">سطر تشخيص بس: بيقول آخر بصمة نسخة قراها البرنامج من درايف (version أو headRevisionId أو modifiedTime) وقيمتها.</p>' +
       '</section>' +
       '<section class="block" style="text-align:center">' +
       '<p class="small" style="margin:0"><strong>' + esc(APP_NAME) + '</strong> — صُنع لمساعدتك في حساب الأقساط، ومجاني بالكامل.</p>' +
@@ -1025,26 +1054,61 @@
     });
   }
 
-  // ميتا الملف: الـETag وmodifiedTime وبصمة النسخة من نفس الرد
-  // الـetag بنقراه من جسم الـJSON الأول (مش بيتأثر بإعدادات CORS زي الهيدر)، والهيدر احتياطي
+  // مخطط File في Drive v3: الحقول المسموحة id و modifiedTime و version و headRevisionId.
+  // مفيش etag في المخطط، وأي حقل مش في المخطط بيرجّع 400 — فممنوع نطلبه.
+  var DRIVE_META_FIELDS = 'id,modifiedTime,version,headRevisionId';
+
+  // بصمة نسخة الملف: version الأول، وبعده headRevisionId، وبعدهم modifiedTime
+  function driveFingerprintOf(j) {
+    j = j || {};
+    if (j.version !== undefined && j.version !== null && String(j.version) !== '') return { value: String(j.version), kind: 'version' };
+    if (j.headRevisionId) return { value: String(j.headRevisionId), kind: 'headRevisionId' };
+    if (j.modifiedTime) return { value: String(j.modifiedTime), kind: 'modifiedTime' };
+    return { value: '', kind: '' };
+  }
+
+  function driveErrCode(e) {
+    return e && e.status ? String(e.status) : 'الشبكة';
+  }
+
+  function driveErrText(e) {
+    return 'مش قادر أقرا نسخة درايف (كود ' + driveErrCode(e) + '). البيانات اتحفظت على الجهاز، ومفيش رفع للسحابة.';
+  }
+
+  var driveErrToasted = '';
+
+  // فشل الاتصال بدرايف مايبقاش صامت: بنسجّل الكود، وبنعرض رسالة مرة واحدة في الجلسة
+  function driveNoteError(e) {
+    var code = driveErrCode(e);
+    store.settings.driveErrorCode = code;
+    store.settings.driveErrorAt = new Date().toISOString();
+    E.save(store);
+    render();
+    if (driveErrToasted !== code) {
+      driveErrToasted = code;
+      toast(driveErrText(e), 'err');
+    }
+    return code;
+  }
+
+  function driveClearError() {
+    if (!store.settings.driveErrorCode && !store.settings.driveErrorAt) return;
+    store.settings.driveErrorCode = '';
+    store.settings.driveErrorAt = '';
+  }
+
+  // ميتا الملف من مسار fields المسموح بس، والبصمة بتتحفظ للتشخيص في «عن البرنامج»
   function driveFileMeta(token, id) {
-    return driveFetch(token, '/drive/v3/files/' + id + '?fields=id,modifiedTime,etag,headRevisionId,version').then(function (r) {
-      var head = r.headers.get('ETag') || r.headers.get('etag') || '';
+    return driveFetch(token, '/drive/v3/files/' + id + '?fields=' + DRIVE_META_FIELDS).then(function (r) {
       return r.json().then(function (j) {
         j = j || {};
-        var tag = (j.etag && String(j.etag)) || head;
-        var rev = (j.headRevisionId && String(j.headRevisionId)) || (j.version ? 'v' + j.version : '');
-        // تشخيص بسيط يبان في «عن البرنامج»: آخر بصمة نسخة قراها البرنامج من درايف
-        store.settings.driveTagSeen = tag || rev || '';
-        store.settings.driveTagKind = tag ? 'etag' : (rev ? 'rev' : '');
+        var fp = driveFingerprintOf(j);
+        store.settings.driveTagSeen = fp.value;
+        store.settings.driveTagSeenKind = fp.kind;
         store.settings.driveTagAt = new Date().toISOString();
+        driveClearError();
         E.save(store);
-        return {
-          id: id,
-          modifiedTime: j.modifiedTime || '',
-          etag: (j.etag && String(j.etag)) || head,
-          rev: (j.headRevisionId && String(j.headRevisionId)) || (j.version ? 'v' + j.version : '')
-        };
+        return { id: id, modifiedTime: j.modifiedTime || '', tag: fp.value, tagKind: fp.kind };
       });
     });
   }
@@ -1056,7 +1120,7 @@
       .then(function (j) { return (j.files && j.files[0]) || null; });
   }
 
-  // محتوى النسخة السحابية (قراءة بس) — بيتنادى بعد قراءة الميتا، ومش بيغيّر شرط الكتابة
+  // محتوى النسخة السحابية (قراءة بس) — بيتنادى بعد قراءة الميتا
   function driveReadStore(token, file) {
     return driveFetch(token, '/drive/v3/files/' + file.id + '?alt=media').then(function (r) {
       return r.text().then(function (txt) { return E.importJSON(txt); });
@@ -1066,31 +1130,43 @@
   // يقرا النسخة السحابية كلها (الميتا + المحتوى) — مفيش كتابة هنا
   function driveCloudInfo(token) {
     return driveFind(token).then(function (file) {
-      if (!file) return { file: null, ok: false, store: null, modified: '' };
+      if (!file) return { file: null, ok: false, store: null, modified: '', tag: '', tagKind: '' };
       return driveFileMeta(token, file.id).then(function (meta) {
         return driveReadStore(token, file).then(function (imp) {
           return {
             file: file, ok: imp.ok, store: imp.ok ? imp.store : null,
-            modified: meta.modifiedTime || file.modifiedTime || '', etag: meta.etag || '', rev: meta.rev || ''
+            modified: meta.modifiedTime || file.modifiedTime || '', tag: meta.tag, tagKind: meta.tagKind
           };
         });
       });
     });
   }
 
-  // info.etag لازم يكون من نفس القراءة اللي اتقارن بيها modifiedTime — مفيش قراءة تانية في النص
-  // force=true: المستخدم قرر يستبدل النسخة السحابية → كتابة بدون شرط
-  function driveWrite(token, info, force) {
+  // مقارنة بصمة السحابة بالبصمة المحفوظة على الجهاز (settings.driveTag)
+  // 'first' = مفيش بصمة محفوظة (أول ربط) → الرفع عادي
+  // 'same' = نفس البصمة → الرفع عادي
+  // 'changed' = اتغيرت من جهاز تاني → شاشة قرار، مفيش رفع
+  // 'unknown' = مفيش بصمة نقدر نقارنها → شاشة قرار، مفيش رفع
+  function driveTagCompare(meta) {
+    var saved = store.settings.driveTag || '';
+    var savedKind = store.settings.driveTagKind || '';
+    if (!saved) return 'first';
+    var tag = meta && meta.tag ? String(meta.tag) : '';
+    var kind = meta && meta.tagKind ? String(meta.tagKind) : '';
+    if (!tag) return 'unknown';
+    if (savedKind !== kind) return 'unknown';
+    return saved === tag ? 'same' : 'changed';
+  }
+
+  // كتابة واحدة بدون شرط: Drive مابيدعمش conditional write على الملفات، فالفحص بيحصل قبل الكتابة
+  // force=true معناها المستخدم قرر يستبدل النسخة السحابية
+  function driveWrite(token, info) {
     var body = E.exportJSON(store);
     var p;
-    var FIELDS = 'id,modifiedTime,etag,headRevisionId,version';
     if (info.file) {
-      var headers = { 'Content-Type': 'application/json' };
-      // If-Match بيخلّي الكتابة ترفض (412) لو السحابة اتغيرت بعد القراءة اللي قارنّا بيها
-      if (!force && info.etag) headers['If-Match'] = info.etag;
-      p = driveFetch(token, '/upload/drive/v3/files/' + info.file.id + '?uploadType=media&fields=' + FIELDS, {
+      p = driveFetch(token, '/upload/drive/v3/files/' + info.file.id + '?uploadType=media&fields=' + DRIVE_META_FIELDS, {
         method: 'PATCH',
-        headers: headers,
+        headers: { 'Content-Type': 'application/json' },
         body: body
       });
     } else {
@@ -1098,7 +1174,7 @@
       var meta = JSON.stringify({ name: DRIVE_NAME, parents: ['appDataFolder'] });
       var payload = '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + meta +
         '\r\n--' + boundary + '\r\nContent-Type: application/json\r\n\r\n' + body + '\r\n--' + boundary + '--';
-      p = driveFetch(token, '/upload/drive/v3/files?uploadType=multipart&fields=' + FIELDS, {
+      p = driveFetch(token, '/upload/drive/v3/files?uploadType=multipart&fields=' + DRIVE_META_FIELDS, {
         method: 'POST',
         headers: { 'Content-Type': 'multipart/related; boundary=' + boundary },
         body: payload
@@ -1108,67 +1184,59 @@
       return r.json().catch(function () { return {}; });
     }).then(function (j) {
       j = j || {};
-      store.settings.driveSeen = j.modifiedTime || (info.file && info.file.modifiedTime) || '';
-      store.settings.driveTag = (j.etag && String(j.etag)) || (j.headRevisionId && String(j.headRevisionId)) ||
-        (j.version ? 'v' + j.version : '') || info.etag || info.rev || '';
-      store.settings.driveLast = new Date().toISOString();
-      store.settings.lastBackup = E.todayISO();
-      store.settings.driveState = 'active';
-      store.settings.driveDirty = false;
-      E.save(store);
-      return { ok: true };
-    }).catch(function (e) {
-      if (e && e.status === 412) return { conflict: true };
-      throw e;
+      var modified = j.modifiedTime || (info.file && info.file.modifiedTime) || '';
+      var finish = function (fp, mod) {
+        store.settings.driveSeen = mod || '';
+        store.settings.driveTag = fp.value || '';
+        store.settings.driveTagKind = fp.kind || '';
+        // التشخيص في «عن البرنامج» يفضل متسق مع البصمة المحفوظة بعد الكتابة
+        if (fp.value) {
+          store.settings.driveTagSeen = fp.value;
+          store.settings.driveTagSeenKind = fp.kind || '';
+          store.settings.driveTagAt = new Date().toISOString();
+        }
+        store.settings.driveLast = new Date().toISOString();
+        store.settings.lastBackup = E.todayISO();
+        store.settings.driveState = 'active';
+        store.settings.driveDirty = false;
+        driveClearError();
+        E.save(store);
+        return { ok: true };
+      };
+      var fp = driveFingerprintOf(j);
+      if (fp.value) return finish(fp, modified);
+      // الرد مافيهوش بصمة: نقرا الميتا عشان نحفظ بصمة نقدر نقارن بيها المرة الجاية
+      var id = j.id || (info.file && info.file.id);
+      if (!id) return finish(fp, modified);
+      return driveFileMeta(token, id).then(function (m) {
+        return finish({ value: m.tag, kind: m.tagKind }, m.modifiedTime || modified);
+      }).catch(function () { return finish(fp, modified); });
     });
   }
 
-  // force=false: بيحمي النسخة السحابية من أي كتابة غير مقصودة
-  // قراءة واحدة بس: الـETag والـmodifiedTime بييجوا من نفس رد الميتا، والمقارنة والكتابة الاتنين على نفس النسخة
+  // فحص قبل كل رفع: قراءة ميتا واحدة → مقارنة البصمة → رفع
   function driveUpload(token, force) {
     return driveFind(token).then(function (file) {
       if (!file) {
-        var empty = { file: null, ok: false, store: null, modified: '' };
-        return driveWrite(token, empty, force).then(function (res) {
-          if (res && res.conflict) return { blocked: 'conflict', why: 'nofp', info: empty };
-          return { ok: true, info: empty };
-        });
+        var empty = { file: null, ok: false, store: null, modified: '', tag: '', tagKind: '' };
+        return driveWrite(token, empty).then(function () { return { ok: true, info: empty }; });
       }
       return driveFileMeta(token, file.id).then(function (meta) {
         return driveReadStore(token, file).then(function (imp) {
           var info = {
-            file: file,
-            ok: imp.ok,
-            store: imp.ok ? imp.store : null,
-            modified: meta.modifiedTime || '',
-            etag: meta.etag || '',
-            rev: meta.rev || ''
+            file: file, ok: imp.ok, store: imp.ok ? imp.store : null,
+            modified: meta.modifiedTime || '', tag: meta.tag, tagKind: meta.tagKind
           };
-          var local = driveCountsOf(store);
-          var cloud = info.store ? driveCountsOf(info.store) : null;
           if (!force) {
             if (driveState() !== 'active') return { blocked: 'decide', info: info };
-            if (!store.settings.driveSeen) return { blocked: 'decide', info: info };
-            if (store.settings.driveSeen !== info.modified) return { blocked: 'conflict', why: 'newer', info: info };
-            // بصمة النسخة: ETag (أقوى) أو headRevisionId/version
-            var tag = info.etag || info.rev || '';
-            var proved = !!tag && !!store.settings.driveTag && store.settings.driveTag === tag;
-            // مفيش بصمة نقدر نطابقها: نسأل مرة واحدة في الجلسة، وبعد كده الرفع بيمشي على modifiedTime
-            if (!proved && !driveNoFpNotified) {
-              driveNoFpNotified = true;
-              return { blocked: 'conflict', why: 'nofp', info: info };
-            }
-            if (local.customers === 0 && cloud && cloud.customers > 0) return { blocked: 'empty', info: info };
+            var cmp = driveTagCompare(meta);
+            if (cmp === 'changed') return { blocked: 'conflict', why: 'changed', info: info };
+            if (cmp === 'unknown') return { blocked: 'conflict', why: 'unknown', info: info };
+            var local = driveCountsOf(store);
+            var cloud = info.store ? driveCountsOf(info.store) : null;
+            if (local.customers === 0 && local.sales === 0 && cloud && cloud.customers > 0) return { blocked: 'empty', info: info };
           }
-          return driveWrite(token, info, force).then(function (res) {
-            if (res && res.conflict) {
-              // حد تاني كتب في نفس اللحظة — مفيش كتابة، وبنجيب النسخة الجديدة ونعرض القرار
-              return driveCloudInfo(token).then(function (fresh) {
-                return { blocked: 'conflict', why: 'newer', info: fresh };
-              }).catch(function () { return { blocked: 'conflict', why: 'newer', info: info }; });
-            }
-            return { ok: true, info: info };
-          });
+          return driveWrite(token, info).then(function () { return { ok: true, info: info }; });
         });
       });
     });
@@ -1183,22 +1251,22 @@
       if (local.customers === 0 && local.sales === 0) return; // مفيش بيانات محلية → مفيش رفع تلقائي
       driveAuth(false).then(function (tk) { return driveUpload(tk, false); })
         .then(function (res) {
-          if (res && res.blocked === 'conflict') {
-            if (res.why === 'nofp') toast('الرفع محتاج قرارك مرة واحدة — من الإعدادات', 'err');
+          if (!res || res.ok) return;
+          if (res.blocked === 'conflict') {
+            // السحابة اتغيرت من جهاز تاني: مفيش رفع، وبانر القرار بيظهر في الرئيسية
             store.settings.driveState = 'decide';
             store.settings.driveCloudAt = res.info.modified;
             store.settings.driveCloud = res.info.store ? driveCountsOf(res.info.store) : null;
-            E.save(store);
+            E.save(store); render();
           }
         })
-        .catch(function () { });
+        .catch(function (e) { driveNoteError(e); });
     }, 60000);
   }
 
   /* ---------- مزامنة تلقائية عند الفتح ---------- */
   var driveSyncing = false;
   var driveSyncTryAt = 0;
-  var driveNoFpNotified = false; // تنبيه «مفيش بصمة نسخة» مرة واحدة في الجلسة
 
   function editingNow() {
     if (modalEl && modalEl.innerHTML && modalEl.innerHTML.trim()) return true;
@@ -1208,7 +1276,8 @@
     return false;
   }
 
-  // فتح البرنامج أو رجوعه للواجهة: يقارن النسخة السحابية باللي الجهاز شافه
+  // فتح البرنامج أو رجوعه للواجهة: قراءة ميتا ومقارنة البصمة
+  // لو البصمة اتغيرت: شاشة قرار ومفيش رفع ولا استرجاع تلقائي
   function driveSyncOnOpen(force) {
     if (driveState() !== 'active' || !DRIVE_CLIENT_ID) return Promise.resolve('off');
     if (driveSyncing) return Promise.resolve('busy');
@@ -1223,40 +1292,18 @@
       return driveCloudInfo(tk).then(function (info) {
         if (!info.file) return 'none';
         if (!info.ok) return 'unreadable';
-        var seen = store.settings.driveSeen || '';
-        var seenAt = seen ? Date.parse(seen) : 0;
-        var cloudAt = Date.parse(info.modified) || 0;
-        var cloudNewer = !seen || cloudAt > seenAt;
+        var cmp = driveTagCompare(info);
         var local = driveCountsOf(store);
         var dirty = !!store.settings.driveDirty;
         if (local.customers === 0 && local.sales === 0) dirty = false; // جهاز فاضي: مفيش تعديلات نخاف عليها
 
-        if (cloudNewer) {
-          if (dirty) {
-            // عند الجهاز تعديلات مش مرفوعة → مفيش استرجاع تلقائي، قرار المستخدم
-            store.settings.driveState = 'decide';
-            store.settings.driveCloudAt = info.modified;
-            store.settings.driveCloud = info.store ? driveCountsOf(info.store) : null;
-            E.save(store); render();
-            showDriveDecide(info);
-            return 'conflict';
-          }
-          store = info.store;
-          store.settings.driveOn = true;
-          store.settings.driveState = 'active';
-          store.settings.driveSeen = info.modified;
-          store.settings.driveTag = info.etag || info.rev || '';
-          store.settings.driveLast = info.modified;
-          store.settings.driveDirty = false;
-          store.settings.driveCloud = null;
-          store.settings.driveCloudAt = '';
-          if (driveTimer) { clearTimeout(driveTimer); driveTimer = null; }
-          E.save(store);
-          ui.pendingImport = null;
-          if (ui.view === 'customer' && !customerOf(ui.customerId)) ui.view = 'home';
-          render();
-          toast('اتحدثت من النسخة السحابية', 'ok');
-          return 'restored';
+        if (cmp === 'changed' || cmp === 'unknown') {
+          store.settings.driveState = 'decide';
+          store.settings.driveCloudAt = info.modified;
+          store.settings.driveCloud = info.store ? driveCountsOf(info.store) : null;
+          E.save(store); render();
+          showDriveConflict(info, cmp);
+          return 'conflict';
         }
 
         if (dirty) {
@@ -1266,7 +1313,7 @@
               store.settings.driveState = 'decide';
               store.settings.driveCloudAt = res.info.modified;
               store.settings.driveCloud = res.info.store ? driveCountsOf(res.info.store) : null;
-              E.save(store); render(); showDriveDecide(res.info);
+              E.save(store); render(); showDriveConflict(res.info, res.why);
               return 'conflict';
             }
             return 'blocked';
@@ -1274,6 +1321,10 @@
         }
         return 'in-sync';
       });
+    }).catch(function (e) {
+      if (e && e.message === 'auth') return 'auth';
+      driveNoteError(e);
+      return 'error';
     }).then(done, done);
   }
 
@@ -1281,6 +1332,7 @@
     var st = driveState();
     if (st === 'off') return 'مش مربوط بحساب جوجل.';
     if (st === 'decide') return 'فيه نسخة على درايف محتاجة قرارك قبل أي حفظ.';
+    if (store.settings.driveErrorCode) return 'آخر محاولة مع درايف فشلت (كود ' + store.settings.driveErrorCode + ') — البيانات محفوظة على الجهاز.';
     if (!store.settings.driveLast) return 'مربوط، ولسه مفيش نسخة اتحفظت.';
     var d = new Date(store.settings.driveLast);
     var hh = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
@@ -1311,13 +1363,36 @@
       '</div>', 'tall');
   }
 
+  // شاشة القرار لما البصمة تتغير أو مانقدرش نقارنها: مفيش رفع
+  function showDriveConflict(info, why) {
+    var local = driveCountsOf(store);
+    var cloud = info.store ? driveCountsOf(info.store) : null;
+    var unknown = why === 'unknown';
+    var head = unknown ? 'محتاج قرارك قبل الرفع' : 'النسخة السحابية اتغيرت من جهاز تاني';
+    var body = unknown
+      ? 'مش قادر أتأكد إن النسخة اللي على درايف هي نفسها اللي آخر نسخة شافها الجهاز ده (مفيش بصمة نسخة أقدر أقارنها). عشان كده مفيش رفع.'
+      : 'النسخة اللي على درايف اتعدلت من جهاز تاني بعد آخر نسخة شافها الجهاز ده. مفيش أي حاجة اتكتبت، ومفيش رفع.';
+    openModal('<div class="sheet-head"><h2>' + head + '</h2><button class="x big" data-act="close">✕</button></div>' +
+      '<p class="pay-who">' + body + '</p>' +
+      (cloud ? driveSummaryLines(info.store, info.modified) : '<p class="form-error">النسخة اللي على درايف مش مقروءة.</p>') +
+      '<p class="muted small">الجهاز ده فيه: ' + E.toAr(local.customers) + ' عميل و ' + E.toAr(local.sales) + ' حساب.</p>' +
+      '<div class="sheet-actions">' +
+      (info.store ? '<button class="btn primary wide" data-act="drive-take-cloud">استرجاع النسخة السحابية</button>' : '') +
+      '<button class="btn ghost wide" data-act="drive-force">استبدال النسخة السحابية ببياناتي</button>' +
+      '<button class="btn ghost wide" data-act="close">إلغاء</button></div>', 'tall');
+  }
+
   function connectDrive() {
     driveAuth(true).then(function (tk) {
       return driveCloudInfo(tk).then(function (info) {
         store.settings.driveOn = true;
         if (!info.file) {
+          // أول ربط: مفيش نسخة سحابية → بنرفع النسخة المحلية عادي
           store.settings.driveState = 'active';
           store.settings.driveSeen = '';
+          store.settings.driveTag = '';
+          store.settings.driveTagKind = '';
+          E.save(store);
           return driveWrite(tk, info).then(function () {
             persist(true); render();
             toast('اتربط بحساب جوجل', 'ok');
@@ -1331,7 +1406,10 @@
         showDriveDecide(info);
         return null;
       });
-    }).catch(function () { toast('مش قادر أربط حساب جوجل', 'err'); });
+    }).catch(function (e) {
+      if (e && e.message === 'auth') { toast('مش قادر أربط حساب جوجل', 'err'); return; }
+      driveNoteError(e);
+    });
   }
 
   function backupNowDrive() {
@@ -1340,21 +1418,21 @@
     }).then(function (res) {
       if (!res || res.ok) { render(); toast('اتحفظت نسخة على درايف', 'ok'); return; }
       if (res.blocked === 'conflict') {
-        var why = res.why === 'nofp'
-          ? 'درايف مش راجع بصمة نسخة، فمش قادر أتأكد إن النسخة اللي عليه هي نفسها اللي شافها الجهاز. المرة دي بس هسألك؛ وبعد كده في نفس الجلسة هرفع عادي، وهقولك عند الفتح لو حصل تعارض.'
-          : 'النسخة اللي على درايف اتعدلت بعد آخر نسخة شافها الجهاز ده. مش هكتب فوقها من غير موافقتك.';
-        openModal('<div class="sheet-head"><h2>' + (res.why === 'nofp' ? 'محتاج قرارك قبل الرفع' : 'النسخة السحابية أحدث') + '</h2><button class="x big" data-act="close">✕</button></div>' +
-          '<p class="pay-who">' + why + '</p>' +
-          driveSummaryLines(res.info.store || { customers: [] }, res.info.modified) +
-          '<div class="sheet-actions"><button class="btn primary wide" data-act="drive-take-cloud">استرجاع النسخة السحابية</button>' +
-          '<button class="btn ghost wide" data-act="drive-force">استبدال النسخة السحابية ببياناتي</button>' +
-          '<button class="btn ghost wide" data-act="close">إلغاء</button></div>', 'tall');
+        store.settings.driveState = 'decide';
+        store.settings.driveCloudAt = res.info.modified;
+        store.settings.driveCloud = res.info.store ? driveCountsOf(res.info.store) : null;
+        E.save(store); render();
+        showDriveConflict(res.info, res.why);
         return;
       }
       if (res.blocked === 'empty') { toast('البيانات المحلية فاضية — مش هرفع نسخة فاضية', 'err'); return; }
       if (res.blocked === 'decide') { toast('لازم تقرر نسخة درايف الأول', 'err'); render(); return; }
       toast('ماحصلتش — جرّب تاني', 'err');
-    }).catch(function () { toast('النسخة ماحصلتش — جرّب تاني', 'err'); });
+    }).catch(function (e) {
+      if (e && e.message === 'auth') { toast('مش قادر أوصل لحساب جوجل', 'err'); return; }
+      // فشل قراءة أو كتابة درايف: رسالة فيها كود الحالة، ومفيش «تم الحفظ في السحابة»
+      driveNoteError(e);
+    });
   }
 
   function restoreDrive(confirmReplace) {
@@ -1363,13 +1441,16 @@
     }).then(function (info) {
       if (!info.file) { toast('مفيش نسخة على درايف', 'err'); return; }
       if (!info.ok) { toast('النسخة اللي على درايف مش مقروءة', 'err'); return; }
-      ui.pendingImport = { store: info.store, seen: info.modified, tag: info.etag || info.rev || '' };
+      ui.pendingImport = { store: info.store, seen: info.modified, tag: info.tag || '', tagKind: info.tagKind || '' };
       openModal('<div class="sheet-head"><h2>النسخة اللي على درايف</h2><button class="x big" data-act="close">✕</button></div>' +
         driveSummaryLines(info.store, info.modified) +
         '<p class="muted small">الاسترجاع بيستبدل بيانات الجهاز ده بالنسخة اللي على درايف.</p>' +
         '<div class="sheet-actions"><button class="btn primary wide" data-act="apply-drive-restore">استرجاع النسخة</button>' +
         '<button class="btn ghost wide" data-act="close">إلغاء</button></div>', 'tall');
-    }).catch(function () { toast('مش قادر أجيب النسخة', 'err'); });
+    }).catch(function (e) {
+      if (e && e.message === 'auth') { toast('مش قادر أوصل لحساب جوجل', 'err'); return; }
+      driveNoteError(e);
+    });
   }
 
   /* ---------- نقل البيانات بالكود ---------- */
@@ -1523,7 +1604,15 @@
       store.settings.driveState = 'active';
       store.settings.driveSeen = ui.pendingImport.seen || '';
       store.settings.driveTag = ui.pendingImport.tag || '';
+      store.settings.driveTagKind = ui.pendingImport.tagKind || '';
+      // سطر التشخيص في «عن البرنامج» يعكس القراءة اللي حصلت دلوقتي، مش إعدادات جاية من النسخة السحابية
+      store.settings.driveTagSeen = ui.pendingImport.tag || '';
+      store.settings.driveTagSeenKind = ui.pendingImport.tagKind || '';
+      store.settings.driveTagAt = new Date().toISOString();
+      store.settings.driveErrorCode = '';
+      store.settings.driveErrorAt = '';
       store.settings.driveCloud = null;
+      store.settings.driveCloudAt = '';
       store.settings.driveDirty = false;
       ui.pendingImport = null;
       persist(true); closeModal(); ui.view = 'home'; render();
@@ -1542,7 +1631,10 @@
           persist(true); closeModal(); render();
           toast('النسخة السحابية اتحدثت ببيانات الجهاز ده', 'ok');
         })
-        .catch(function () { toast('ماحصلتش — جرّب تاني', 'err'); });
+        .catch(function (e) {
+          if (e && e.message === 'auth') { toast('مش قادر أوصل لحساب جوجل', 'err'); return; }
+          driveNoteError(e);
+        });
       return;
     }
     if (act === 'drive-force') {
@@ -1550,20 +1642,28 @@
       driveAuth(true).then(function (tk) { return driveUpload(tk, true); })
         .then(function () {
           store.settings.driveCloud = null;
+          store.settings.driveCloudAt = '';
           persist(true); closeModal(); render();
           toast('اتحدثت النسخة السحابية', 'ok');
         })
-        .catch(function () { toast('ماحصلتش — جرّب تاني', 'err'); });
+        .catch(function (e) {
+          if (e && e.message === 'auth') { toast('مش قادر أوصل لحساب جوجل', 'err'); return; }
+          driveNoteError(e);
+        });
       return;
     }
     if (act === 'drive-off') {
       store.settings.driveOn = false;
       store.settings.driveState = 'off';
       store.settings.driveSeen = '';
+      store.settings.driveTag = '';
+      store.settings.driveTagKind = '';
       store.settings.driveLast = '';
       store.settings.driveCloud = null;
       store.settings.driveCloudAt = '';
       store.settings.driveDirty = false;
+      store.settings.driveErrorCode = '';
+      store.settings.driveErrorAt = '';
       driveToken = null; driveExp = 0;
       persist(); closeModal(); render();
       toast('اتفصل الحساب', 'ok'); return;
