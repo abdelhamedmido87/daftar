@@ -118,6 +118,18 @@ a { color: var(--brand); }
 .hero-row .mini.red { background: var(--danger-soft); border-color: #F3CDC7; }
 .hero-row .mini.red strong { color: var(--danger); }
 
+/* ---------- سطر التجار في الرئيسية ---------- */
+.merchant-line {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  margin-top: 10px; padding: 9px 12px; border-radius: 13px;
+  background: #FBF3EA; border: 1px solid #EEDFCB; color: #7A5310;
+  font-size: 13.5px; font-weight: 700;
+}
+.merchant-line strong { margin-inline-start: auto; font-size: 15px; font-variant-numeric: tabular-nums; }
+.merchant-line .alert-arrow { font-size: 20px; opacity: .8; }
+.mini-stats.three { grid-template-columns: repeat(3, 1fr); }
+.mini-stats.three strong { font-size: 14px; }
+
 /* ---------- تنبيه ---------- */
 .alert {
   width: 100%; display: flex; align-items: center; gap: 12px; text-align: right;
