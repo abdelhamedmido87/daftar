@@ -233,8 +233,31 @@
       dueSoonCount: dueSoonCount,
       nextDue: nextDue,
       isDone: schedule.length > 0 && paidCount === schedule.length,
-      isEmpty: schedule.length === 0
+      isEmpty: schedule.length === 0,
+      /* حساب بإجمالي صفر أو أقل: مش «مسدد»، ده محتاج مراجعة */
+      needsReview: total <= 0
     };
+  }
+
+  /* المحصّل في يوم معين: الدفعات + المقدمات اللي اتسجلت في نفس اليوم */
+  function dayCollections(store, today) {
+    var t = today || todayISO();
+    var out = { payments: 0, down: 0, total: 0, downCount: 0 };
+    (store.payments || []).forEach(function (p) { if (p.date === t) out.payments = round2(out.payments + num(p.amount)); });
+    (store.sales || []).forEach(function (s) {
+      var d = round2(num(s.downPayment));
+      if (!(d > 0)) return;
+      if (String(s.createdAt || '').slice(0, 10) !== t) return;
+      /* لو نفس المقدم اتسجل كمان كدفعة في نفس اليوم، مانحسبهوش مرتين */
+      var dup = (store.payments || []).some(function (p) {
+        return p.saleId === s.id && p.date === t && round2(num(p.amount)) === d;
+      });
+      if (dup) return;
+      out.down = round2(out.down + d);
+      out.downCount++;
+    });
+    out.total = round2(out.payments + out.down);
+    return out;
   }
 
   function paymentsOf(store, saleId) {
@@ -279,6 +302,9 @@
       overpaidTotal: 0,
       overpaidCustomers: 0,
       overpaidAccounts: 0,
+      negAccounts: 0,
+      negAccountsTotal: 0,
+      negCustomers: 0,
       overdue: 0,
       overdueCount: 0,
       dueSoon: 0,
@@ -289,29 +315,41 @@
       paidThisMonth: 0
     };
     var overdueCust = {};
+    var negCust = {};
     var monthPrefix = t.slice(0, 7);
+
+    /* رصيد كل عميل بالصافي الأول: الحسابات اللي عند نفس العميل بتتقاصّ مع بعضها */
+    var byCustomer = {};
+    views.forEach(function (v) {
+      byCustomer[v.customerId] = round2((byCustomer[v.customerId] || 0) + v.remaining);
+    });
+
     views.forEach(function (v) {
       sum.totalSales = round2(sum.totalSales + v.total);
       sum.collected = round2(sum.collected + v.paidTotal);
       sum.remaining = round2(sum.remaining + v.remaining);
       if (v.remaining > 0) sum.remainingPositiveAccounts = round2(sum.remainingPositiveAccounts + v.remaining);
-      sum.overdue = round2(sum.overdue + v.overdueAmount);
-      sum.overdueCount += v.overdueCount;
       sum.dueSoon = round2(sum.dueSoon + v.dueSoonAmount);
       sum.dueSoonCount += v.dueSoonCount;
       if (v.isDone) sum.doneSales++; else if (!v.isEmpty) sum.activeSales++;
-      if (v.overdueCount > 0) overdueCust[v.customerId] = true;
+      /* المتأخرات بتتحسب للعميل اللي لسه عليه رصيد بالصافي بس — اللي دفع زيادة مش متأخر */
+      if (v.overdueCount > 0 && byCustomer[v.customerId] > 0) {
+        sum.overdue = round2(sum.overdue + v.overdueAmount);
+        sum.overdueCount += v.overdueCount;
+        overdueCust[v.customerId] = true;
+      }
+      if (v.remaining < 0) {
+        sum.overpaidAccounts++;
+        sum.negAccounts++;
+        sum.negAccountsTotal = round2(sum.negAccountsTotal - v.remaining);
+        negCust[v.customerId] = true;
+      }
       v.payments.forEach(function (p) { if (String(p.date).slice(0, 7) === monthPrefix) sum.paidThisMonth = round2(sum.paidThisMonth + num(p.amount)); });
       if (v.downPayment && String(v.createdAt || '').slice(0, 7) === monthPrefix) sum.paidThisMonth = round2(sum.paidThisMonth + v.downPayment);
     });
     sum.overdueCustomers = Object.keys(overdueCust).length;
+    sum.negCustomers = Object.keys(negCust).length;
 
-    /* المستحق والمدفوع زيادة على مستوى العميل الصافي (الحسابات اللي عند نفس العميل بيتقاصّوا) */
-    var byCustomer = {};
-    views.forEach(function (v) {
-      byCustomer[v.customerId] = round2((byCustomer[v.customerId] || 0) + v.remaining);
-      if (v.remaining < 0) sum.overpaidAccounts++;
-    });
     Object.keys(byCustomer).forEach(function (cid) {
       var r = byCustomer[cid];
       if (r > 0) sum.remainingPositive = round2(sum.remainingPositive + r);
@@ -405,6 +443,11 @@
     var t = today || todayISO();
     var byId = {};
     (store.customers || []).forEach(function (c) { byId[c.id] = c; });
+    var netOf = {};
+    (store.sales || []).forEach(function (sale) {
+      var v = saleView(sale, paymentsOf(store, sale.id), t);
+      netOf[sale.customerId] = round2((netOf[sale.customerId] || 0) + v.remaining);
+    });
     var rows = [];
     (store.sales || []).forEach(function (sale) {
       var v = saleView(sale, paymentsOf(store, sale.id), t);
@@ -424,7 +467,8 @@
           remaining: row.remaining,
           status: row.status,
           daysLate: row.daysLate,
-          partial: row.partial
+          partial: row.partial,
+          customerNet: netOf[sale.customerId] || 0
         });
       });
     });
@@ -1337,6 +1381,7 @@
     dueDateFor: dueDateFor, daysBetween: daysBetween, fmtDate: fmtDate, fmtDateShort: fmtDateShort, relDay: relDay, plural: plural,
     uid: uid, buildSchedule: buildSchedule, saleView: saleView, customerView: customerView,
     storeSummary: storeSummary, installmentRows: installmentRows, validateSale: validateSale,
+    dayCollections: dayCollections,
     merchantOf: merchantOf, purchasesOf: purchasesOf, merchantPaymentsOf: merchantPaymentsOf,
     merchantView: merchantView, merchantSummary: merchantSummary,
     validatePurchase: validatePurchase, validateMerchantPayment: validateMerchantPayment,
