@@ -7,6 +7,33 @@
 
   var store = null;
   var ui = { view: 'home', customerId: null, merchantId: null, filter: 'unpaid', custFilter: 'all', search: '', pasteRows: null, pasteText: '', deferredPrompt: null, focusSearch: false, pendingImport: null };
+  var SNAPSHOT_KEY = 'mohasab_preclean_v1';
+
+  /* نسخة احتياطية قبل أي حذف: لو فشلت، الحذف مايتمش */
+  function saveSnapshot(reason) {
+    try {
+      var snap = { at: new Date().toISOString(), reason: reason || '', store: JSON.parse(JSON.stringify(store)) };
+      localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snap));
+      var back = JSON.parse(localStorage.getItem(SNAPSHOT_KEY) || 'null');
+      if (!back || !back.store || !Array.isArray(back.store.customers)) return false;
+      if (back.store.customers.length !== store.customers.length) return false;
+      return true;
+    } catch (e) { return false; }
+  }
+
+  /* حماية: أي نموذج فيه نص كود استلام بيانات (DAFTAR1) يتمنع قبل الحفظ */
+  document.addEventListener('submit', function (ev) {
+    var f = ev.target;
+    if (!f || !f.querySelectorAll) return;
+    var fields = f.querySelectorAll('input, textarea');
+    for (var i = 0; i < fields.length; i++) {
+      if (E.isCodeText(fields[i].value)) {
+        ev.preventDefault(); ev.stopPropagation();
+        toast('ده كود استلام بيانات — الصقه في «الإعدادات ← استلام بيانات»', 'err');
+        return;
+      }
+    }
+  }, true);
   var appEl, modalEl, toastEl;
 
   /* ---------- أدوات ---------- */
@@ -252,6 +279,20 @@
   }
 
   /* ---------- صفحة العميل ---------- */
+  function deleteCustomerBlock(c, v) {
+    var pays = 0, rem = 0;
+    (v.sales || []).forEach(function (s) {
+      pays += (s.payments || []).length;
+      rem += Math.max(0, s.remaining);
+    });
+    return '<section class="block" style="margin-top:14px">' +
+      '<h2 class="h2" style="color:var(--warn)">حذف العميل</h2>' +
+      '<p class="muted small">بيشيل العميل ده بس، ومعه ' + E.toAr((v.sales || []).length) + ' حساب و ' + E.toAr(pays) + ' دفعة' +
+      (rem > 0 ? ' (المتبقي عليه ' + money(rem) + ')' : '') + '. باقي العملاء مايتلمسوش.</p>' +
+      '<button class="btn danger ghost wide" data-act="del-customer" data-id="' + esc(c.id) + '">حذف العميل</button>' +
+      '</section>';
+  }
+
   function customerHTML() {
     var v = E.customerView(store, ui.customerId, E.todayISO());
     var c = v.customer;
@@ -314,7 +355,7 @@
 
     if (!v.sales.length) {
       html += '<p class="empty">مفيش عمليات بيع للعميل ده</p>';
-      return html;
+      return html + deleteCustomerBlock(c, v);
     }
 
     html += v.sales.map(function (s) {
@@ -360,7 +401,7 @@
         '<button class="link danger" data-act="del-sale" data-id="' + esc(s.id) + '">حذف البيع</button></div>';
       return h + '</section>';
     }).join('');
-    return html;
+    return html + deleteCustomerBlock(c, v);
   }
 
   /* ---------- التجار ---------- */
@@ -708,6 +749,12 @@
         var imp = E.importedSummary(store);
         if (!imp.batches) return '';
         return '<button class="btn ghost wide" data-act="remove-pasted">تراجع عن البيانات المضافة باللصق</button>';
+      })() +
+      (function () {
+        var snap2 = null;
+        try { snap2 = JSON.parse(localStorage.getItem(SNAPSHOT_KEY) || 'null'); } catch (e) { }
+        if (!snap2 || !snap2.store) return '';
+        return '<button class="btn ghost wide" data-act="restore-snapshot">استرجاع نسخة ما قبل الحذف (بيستبدل البيانات الحالية)</button>';
       })() +
       (store.settings.demo ? '<button class="btn ghost wide" data-act="clear-demo" style="color:var(--warn)">مسح البيانات التجريبية</button>' : '') +
       '<button class="btn danger ghost wide" data-act="clear-all">مسح كل البيانات</button>' +
@@ -2293,6 +2340,53 @@
       persist(); render();
       toast('اتمسح ' + E.toAr(rm.removedCustomers) + ' عميل و ' + E.toAr(rm.removedSales) + ' حساب', 'ok'); return;
     }
+    if (act === 'del-customer') {
+      var dcw = customerOf(id);
+      if (!dcw) return;
+      var dcv = E.customerView(store, dcw.id, E.todayISO());
+      var dcPays = 0, dcRem = 0;
+      (dcv.sales || []).forEach(function (s) { dcPays += (s.payments || []).length; dcRem += Math.max(0, s.remaining); });
+      openModal('<div class="sheet-head"><h2>حذف العميل</h2><button class="x big" data-act="close">✕</button></div>' +
+        '<div class="preview" style="margin-bottom:12px">' +
+        '<div class="pv-line"><span>العميل</span><strong>' + esc(dcw.name) + '</strong></div>' +
+        '<div class="pv-line"><span>الحسابات</span><strong>' + E.toAr((dcv.sales || []).length) + '</strong></div>' +
+        '<div class="pv-line"><span>الدفعات</span><strong>' + E.toAr(dcPays) + '</strong></div>' +
+        '<div class="pv-line"><span>المتبقي عليه</span><strong>' + money(dcRem) + '</strong></div>' +
+        '</div>' +
+        '<p class="muted small">هيتشال العميل ده وكل أقساطه ودفعاته. باقي العملاء مايتلمسوش. وقبل الحذف البرنامج بيحفظ نسخة احتياطية.</p>' +
+        '<div class="field"><label>اكتب كلمة «حذف» للتأكيد</label><input id="del-word" type="text" autocomplete="off" placeholder="حذف"></div>' +
+        '<button class="btn danger wide" data-act="del-customer-go">حذف نهائي</button>' +
+        '<button class="btn ghost wide" data-act="close" style="margin-top:8px">إلغاء</button>');
+      return;
+    }
+    if (act === 'del-customer-go') {
+      var dw = byId('del-word');
+      if (!dw || dw.value.trim() !== 'حذف') { toast('اكتب كلمة «حذف» عشان نتأكد', 'err'); return; }
+      var cw3 = customerOf(ui.customerId);
+      if (!cw3) { closeModal(); return; }
+      if (!saveSnapshot('حذف عميل')) {
+        toast('مقدرتش أحفظ نسخة احتياطية — الحذف ماتمّش', 'err');
+        return;
+      }
+      var goneIds = {};
+      store.sales = store.sales.filter(function (s) {
+        if (s.customerId === cw3.id) { goneIds[s.id] = true; return false; }
+        return true;
+      });
+      store.payments = (store.payments || []).filter(function (p) { return !goneIds[p.saleId]; });
+      store.customers = store.customers.filter(function (c) { return c.id !== cw3.id; });
+      persist(); closeModal(); ui.customerId = null; ui.view = 'customers'; render(); window.scrollTo(0, 0);
+      successAnim('تم حذف العميل', esc(String(cw3.name).slice(0, 28)) + ' — فيه نسخة احتياطية قبل الحذف');
+      return;
+    }
+    if (act === 'restore-snapshot') {
+      var snp = null;
+      try { snp = JSON.parse(localStorage.getItem(SNAPSHOT_KEY) || 'null'); } catch (e) { }
+      if (!snp || !snp.store) { toast('مفيش نسخة محفوظة', 'err'); return; }
+      if (!confirm('هيتم استبدال بياناتك الحالية بالنسخة اللي اتحفظت قبل الحذف (' + E.fmtDate(String(snp.at).slice(0, 10)) + '). أي تعديل عملته بعد الحذف هيضيع. تكمل؟')) return;
+      store = E.normalizeStore(snp.store); persist(); ui.view = 'home'; closeModal(); render(); window.scrollTo(0, 0);
+      toast('رجعت النسخة المحفوظة قبل الحذف', 'ok'); return;
+    }
     if (act === 'install') {
       if (ui.deferredPrompt) {
         ui.deferredPrompt.prompt();
@@ -2308,6 +2402,7 @@
       var box = byId('paste-box');
       ui.pasteText = box ? box.value : '';
       if (!ui.pasteText.trim()) { toast('الصق أو اكتب القايمة الأول', 'err'); return; }
+      if (E.isCodeText(ui.pasteText)) { toast('ده كود استلام بيانات — الصقه في «الإعدادات ← استلام بيانات»', 'err'); return; }
       ui.pasteRows = E.parsePaste(ui.pasteText, E.todayISO());
       ui.pasteRows.forEach(recalcPasteRow);
       render(); window.scrollTo(0, 0);
@@ -2324,6 +2419,7 @@
     if (act === 'paste-save') {
       var rows = (ui.pasteRows || []).filter(function (r) { return r.include && !r.errors.length; });
       if (!rows.length) { toast('مفيش سطور جاهزة', 'err'); return; }
+      if (rows.some(function (r) { return E.isCodeText(r.name); })) { toast('فيه سطر اسمه كود استلام بيانات — شيله الأول', 'err'); return; }
       var res = E.applyPaste(store, rows, { today: E.todayISO() });
       persist();
       ui.pasteRows = null; ui.pasteText = ''; ui.view = 'customers'; ui.search = '';

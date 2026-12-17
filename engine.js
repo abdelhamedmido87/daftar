@@ -1014,6 +1014,18 @@
     return { removedCustomers: before.customers - store.customers.length, removedSales: before.sales - store.sales.length };
   }
 
+  /* ---------- كشف نص كود استلام البيانات (DAFTAR1) ---------- */
+  function isCodeText(s) {
+    var t = String(s == null ? '' : s);
+    if (!t) return false;
+    if (/DAFTAR\s*[01]\s*:/i.test(t)) return true;
+    var flat = t.replace(/\s+/g, '');
+    if (flat.length >= 40 && /^DAFTAR/i.test(flat)) return true;
+    if (flat.length >= 120 && /^[A-Za-z0-9\-_+/=]+$/.test(flat)) return true;
+    return false;
+  }
+
+
   /* ---------- تصدير ---------- */
   function exportJSON(store) {
     var copy = JSON.parse(JSON.stringify(store));
@@ -1390,6 +1402,7 @@
     makeDemoStore: makeDemoStore, exportJSON: exportJSON, importJSON: importJSON,
     parseAmount: parseAmount, parseDateFlexible: parseDateFlexible, parsePaste: parsePaste, parsePasteLine: parsePasteLine,
     applyPaste: applyPaste, importedSummary: importedSummary, removeImported: removeImported,
+    isCodeText: isCodeText,
     waPhone: waPhone, statementText: statementText,
     encodeCode: encodeCode, decodeCode: decodeCode, mergeStore: mergeStore,
     DEFAULT_REMINDER: DEFAULT_REMINDER, addMinutes: addMinutes, fmtTime: fmtTime,
