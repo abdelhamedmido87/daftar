@@ -1022,33 +1022,38 @@
       .then(function (j) { return (j.files && j.files[0]) || null; });
   }
 
+  // محتوى النسخة السحابية (قراءة بس) — بيتنادى بعد قراءة الميتا، ومش بيغيّر شرط الكتابة
+  function driveReadStore(token, file) {
+    return driveFetch(token, '/drive/v3/files/' + file.id + '?alt=media').then(function (r) {
+      return r.text().then(function (txt) { return E.importJSON(txt); });
+    });
+  }
+
   // يقرا النسخة السحابية كلها (الميتا + المحتوى) — مفيش كتابة هنا
   function driveCloudInfo(token) {
     return driveFind(token).then(function (file) {
       if (!file) return { file: null, ok: false, store: null, modified: '' };
-      return driveFetch(token, '/drive/v3/files/' + file.id + '?alt=media').then(function (r) {
-        return r.text().then(function (txt) {
-          var imp = E.importJSON(txt);
-          return { file: file, ok: imp.ok, store: imp.ok ? imp.store : null, modified: file.modifiedTime || '' };
-        });
+      return driveReadStore(token, file).then(function (imp) {
+        return { file: file, ok: imp.ok, store: imp.ok ? imp.store : null, modified: file.modifiedTime || '' };
       });
     });
   }
 
+  // info.etag لازم يكون من نفس القراءة اللي اتقارن بيها modifiedTime — مفيش قراءة تانية في النص
   // force=true: المستخدم قرر يستبدل النسخة السحابية → كتابة بدون شرط
   function driveWrite(token, info, force) {
     var body = E.exportJSON(store);
     var p;
     if (info.file) {
-      p = driveFileMeta(token, info.file.id).then(function (meta) {
-        var headers = { 'Content-Type': 'application/json' };
-        // If-Match بيخلّي الكتابة ترفض (412) لو السحابة اتغيرت بعد ما قربناها
-        if (!force && meta.etag) headers['If-Match'] = meta.etag;
-        return driveFetch(token, '/upload/drive/v3/files/' + info.file.id + '?uploadType=media&fields=id,modifiedTime', {
-          method: 'PATCH',
-          headers: headers,
-          body: body
-        });
+      var etag = info.etag || '';
+      // مفيش ETag يعني مفيش ضمان إننا بنكتب فوق النسخة اللي شفناها → مفيش كتابة
+      if (!force && !etag) return Promise.resolve({ conflict: true });
+      var headers = { 'Content-Type': 'application/json' };
+      if (!force) headers['If-Match'] = etag;
+      p = driveFetch(token, '/upload/drive/v3/files/' + info.file.id + '?uploadType=media&fields=id,modifiedTime', {
+        method: 'PATCH',
+        headers: headers,
+        body: body
       });
     } else {
       var boundary = 'daftar' + Date.now();
@@ -1078,24 +1083,45 @@
   }
 
   // force=false: بيحمي النسخة السحابية من أي كتابة غير مقصودة
+  // قراءة واحدة بس: الـETag والـmodifiedTime بييجوا من نفس رد الميتا، والمقارنة والكتابة الاتنين على نفس النسخة
   function driveUpload(token, force) {
-    return driveCloudInfo(token).then(function (info) {
-      var local = driveCountsOf(store);
-      var cloud = info.store ? driveCountsOf(info.store) : null;
-      if (info.file && !force) {
-        if (driveState() !== 'active') return { blocked: 'decide', info: info };
-        if (!store.settings.driveSeen) return { blocked: 'decide', info: info };
-        if (store.settings.driveSeen !== info.modified) return { blocked: 'conflict', info: info };
-        if (local.customers === 0 && cloud && cloud.customers > 0) return { blocked: 'empty', info: info };
+    return driveFind(token).then(function (file) {
+      if (!file) {
+        var empty = { file: null, ok: false, store: null, modified: '' };
+        return driveWrite(token, empty, force).then(function (res) {
+          if (res && res.conflict) return { blocked: 'conflict', why: 'noetag', info: empty };
+          return { ok: true, info: empty };
+        });
       }
-      return driveWrite(token, info, force).then(function (res) {
-        if (res && res.conflict) {
-          // حد تاني كتب في نفس اللحظة — مفيش كتابة، وبنجيب النسخة الجديدة ونعرض القرار
-          return driveCloudInfo(token).then(function (fresh) {
-            return { blocked: 'conflict', info: fresh };
-          }).catch(function () { return { blocked: 'conflict', info: info }; });
-        }
-        return { ok: true, info: info };
+      return driveFileMeta(token, file.id).then(function (meta) {
+        return driveReadStore(token, file).then(function (imp) {
+          var info = {
+            file: file,
+            ok: imp.ok,
+            store: imp.ok ? imp.store : null,
+            modified: meta.modifiedTime || '',
+            etag: meta.etag || ''
+          };
+          var local = driveCountsOf(store);
+          var cloud = info.store ? driveCountsOf(info.store) : null;
+          if (!force) {
+            if (driveState() !== 'active') return { blocked: 'decide', info: info };
+            if (!store.settings.driveSeen) return { blocked: 'decide', info: info };
+            // من غير ETag مفيش طريقة نتأكد إن النسخة اللي هنكتب فوقها هي اللي شفناها
+            if (!info.etag) return { blocked: 'conflict', why: 'noetag', info: info };
+            if (store.settings.driveSeen !== info.modified) return { blocked: 'conflict', why: 'newer', info: info };
+            if (local.customers === 0 && cloud && cloud.customers > 0) return { blocked: 'empty', info: info };
+          }
+          return driveWrite(token, info, force).then(function (res) {
+            if (res && res.conflict) {
+              // حد تاني كتب في نفس اللحظة — مفيش كتابة، وبنجيب النسخة الجديدة ونعرض القرار
+              return driveCloudInfo(token).then(function (fresh) {
+                return { blocked: 'conflict', why: 'newer', info: fresh };
+              }).catch(function () { return { blocked: 'conflict', why: 'newer', info: info }; });
+            }
+            return { ok: true, info: info };
+          });
+        });
       });
     });
   }
@@ -1263,8 +1289,11 @@
     }).then(function (res) {
       if (!res || res.ok) { render(); toast('اتحفظت نسخة على درايف', 'ok'); return; }
       if (res.blocked === 'conflict') {
-        openModal('<div class="sheet-head"><h2>النسخة السحابية أحدث</h2><button class="x big" data-act="close">✕</button></div>' +
-          '<p class="pay-who">النسخة اللي على درايف اتعدلت بعد آخر نسخة شافها الجهاز ده. مش هكتب فوقها من غير موافقتك.</p>' +
+        var why = res.why === 'noetag'
+          ? 'مش قادر أتأكد إن النسخة اللي على درايف هي نفسها اللي شافها الجهاز ده (مفيش بصمة نسخة من درايف). عشان كده مش هرفع من غير موافقتك.'
+          : 'النسخة اللي على درايف اتعدلت بعد آخر نسخة شافها الجهاز ده. مش هكتب فوقها من غير موافقتك.';
+        openModal('<div class="sheet-head"><h2>' + (res.why === 'noetag' ? 'محتاج قرارك قبل الرفع' : 'النسخة السحابية أحدث') + '</h2><button class="x big" data-act="close">✕</button></div>' +
+          '<p class="pay-who">' + why + '</p>' +
           driveSummaryLines(res.info.store || { customers: [] }, res.info.modified) +
           '<div class="sheet-actions"><button class="btn primary wide" data-act="drive-take-cloud">استرجاع النسخة السحابية</button>' +
           '<button class="btn ghost wide" data-act="drive-force">استبدال النسخة السحابية ببياناتي</button>' +
